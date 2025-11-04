@@ -54,10 +54,10 @@ This test plan ensures that the To-Do application will function correctly, meet 
 
 | Phase               | Dates |
 | ------------------- | ----- |
-| Unit testing        |       |
-| Integration testing |       |
-| System Testing      |       |
-| Regression Testing  |       |
+| Unit testing        | TBA   |
+| Integration testing | TBA   |
+| System Testing      | TBA   |
+| Regression Testing  | TBA   |
 
 ## Pass/Fail Criteria
 
