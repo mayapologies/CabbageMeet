@@ -60,11 +60,36 @@
       text-align: center;
       color: #666;
     }
+    .alert {
+      padding: 10px;
+      border-radius: 6px;
+      margin-bottom: 15px;
+    }
+    .success {
+      background-color: #d4edda;
+      color: #155724;
+    }
+    .error {
+      background-color: #f8d7da;
+      color: #721c24;
+    }
   </style>
 </head>
 <body>
   <div class="container">
     <h2>My Tasks</h2>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div>
+      {% for category, message in messages %}
+        <div class="alert {{ category }}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
 
     <a class="add-btn" href="/add">+ Add New Task</a>
 

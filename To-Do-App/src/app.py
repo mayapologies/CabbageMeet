@@ -1,7 +1,6 @@
 from flask import Flask, request, redirect, render_template, flash
 from datetime import datetime
 import sqlite3
-import todo_core
 
 app = Flask(__name__)
 app.secret_key = "supersecretkey"  # ✅ Must be right after app = Flask(...)
@@ -9,7 +8,7 @@ app.secret_key = "supersecretkey"  # ✅ Must be right after app = Flask(...)
 def get_db_connection():
     conn = sqlite3.connect('todo.db')
     conn.row_factory = sqlite3.Row
-    return conns
+    return conn  # <-- fix: was 'conns'
 
 @app.route('/')
 def index():
@@ -48,22 +47,23 @@ def add():
         return render_template('add.html')
 
 @app.route('/delete/', methods=['POST']) 
-def delete(item): 
-    """Delete a task by item name""" 
-    conn = get_db_connection() 
-    
-    # Check if task exists 
-    existing = conn.execute("SELECT * FROM tasks WHERE item = ?", (item,)).fetchone() 
-    if not existing: 
-        flash("Task not found.", "error") 
-        conn.close() 
-        return redirect('/') 
-    
-    # Delete the task 
-    conn.execute("DELETE FROM tasks WHERE item = ?", (item,)) 
-    conn.commit() 
-    conn.close() 
-    
-    flash("Task deleted successfully!", "success") 
+def delete():
+    """Delete a task by item name"""
+    item = request.form['item']
+    conn = get_db_connection()
+
+    # Check if task exists
+    existing = conn.execute("SELECT * FROM tasks WHERE item = ?", (item,)).fetchone()
+    if not existing:
+        flash("Task not found.", "error")
+        conn.close()
+        return redirect('/')
+
+    # Delete the task
+    conn.execute("DELETE FROM tasks WHERE item = ?", (item,))
+    conn.commit()
+    conn.close()
+
+    flash("Task deleted successfully!", "success")
     return redirect('/')
 

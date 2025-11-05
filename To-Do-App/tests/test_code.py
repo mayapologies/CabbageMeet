@@ -87,3 +87,53 @@ def test_add_duplicate_task_shows_error(tmp_path, monkeypatch):
 	# the app flashes an error message when duplicate is detected
 	assert resp2.status_code == 200
 	assert b"That task already exists" in resp2.data
+
+def test_delete_existing_task(tmp_path, monkeypatch):
+    db_path = tmp_path / "todo_test.db"
+    _create_tasks_table(db_path)
+
+    def get_db_connection():
+        conn = sqlite3.connect(str(db_path), detect_types=sqlite3.PARSE_DECLTYPES)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    monkeypatch.setattr(app_module, 'get_db_connection', get_db_connection)
+    client = app_module.app.test_client()
+
+    # Insert a task to delete
+    conn = sqlite3.connect(str(db_path))
+    # Use full datetime strings for started and due
+    conn.execute(
+        "INSERT INTO tasks (item, type, started, due, done) VALUES (?, ?, ?, ?, ?)",
+        ('DeleteMe', 'test', '2024-01-01 00:00:00', '2025-01-01 00:00:00', None)
+    )
+    conn.commit()
+    conn.close()
+
+    # Call delete
+    resp = client.post('/delete/', data={'item': 'DeleteMe'}, follow_redirects=True)
+    assert resp.status_code == 200
+    assert b"Task deleted successfully!" in resp.data
+
+    # Verify it's gone
+    conn = sqlite3.connect(str(db_path))
+    row = conn.execute("SELECT * FROM tasks WHERE item = ?", ('DeleteMe',)).fetchone()
+    conn.close()
+    assert row is None
+
+def test_delete_nonexistent_task(tmp_path, monkeypatch):
+    db_path = tmp_path / "todo_test.db"
+    _create_tasks_table(db_path)
+
+    def get_db_connection():
+        conn = sqlite3.connect(str(db_path), detect_types=sqlite3.PARSE_DECLTYPES)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    monkeypatch.setattr(app_module, 'get_db_connection', get_db_connection)
+    client = app_module.app.test_client()
+
+    # Try to delete a task that doesn't exist
+    resp = client.post('/delete/', data={'item': 'NotThere'}, follow_redirects=True)
+    assert resp.status_code == 200
+    assert b"Task not found." in resp.data
