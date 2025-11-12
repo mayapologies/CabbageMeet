@@ -11,7 +11,10 @@ def add(task_list, item, type, due):
     task_list.append((item, type, started, due, done))
     return task_list
 
-def delete(task_list, item): """Remove a task from the task list by item name""" for i, task in enumerate(task_list): 
-    if task[0] == item: task_list.pop(i) 
-        eturn task_list 
-    raise ValueError("Item not found") 
+def delete(task_list, item):
+    """Remove a task from the task list by item name."""
+    for i, task in enumerate(task_list):
+        if task[0] == item:
+            task_list.pop(i)
+            return task_list
+    raise ValueError("Item not found")

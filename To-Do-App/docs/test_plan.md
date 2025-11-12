@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This test plan ensures that the To-Do application will function correctly, meet the requirements, and maintain user filtering.
+This test plan ensures that the To-Do application will function correctly and meet the requirements.
 
 ## Scope
 
@@ -43,21 +43,19 @@ This test plan ensures that the To-Do application will function correctly, meet 
 
 ### Test Levels
 
-| Level               | Purpose                                               | When                                       |
-| ------------------- | ----------------------------------------------------- | ------------------------------------------ |
-| Unit testing        | Test individual functions and web routes in isolation | During feature development in subbranches  |
-| Integration testing | Test database integration and userid filtering        | After unit testing, before merging to main |
-| System Testing      | Test overall application flow through web interface   | Throughout development                     |
-| Regression Testing  | Re-run tests after bug fixes or code changes          | After each new feature is added            |
+| Level              | Purpose                                               | When                                      |
+| ------------------ | ----------------------------------------------------- | ----------------------------------------- |
+| Unit testing       | Test individual functions and web routes in isolation | During feature development in subbranches |
+| System Testing     | Test overall application flow through web interface   | Throughout development                    |
+| Regression Testing | Re-run tests after bug fixes or code changes          | After each new feature is added           |
 
 ### Test Schedule
 
-| Phase               | Dates |
-| ------------------- | ----- |
-| Unit testing        | TBA   |
-| Integration testing | TBA   |
-| System Testing      | TBA   |
-| Regression Testing  | TBA   |
+| Phase              | Dates          |
+| ------------------ | -------------- |
+| Unit Testing       | November 3 - 7 |
+| System Testing     | November 10    |
+| Regression Testing | November 3-10  |
 
 ## Pass/Fail Criteria
 
@@ -66,12 +64,11 @@ This test plan ensures that the To-Do application will function correctly, meet 
 
 ## Entry/Exit Criteria
 
-| Phase               | Entry Criteria                      | Exit Criteria                    |
-| ------------------- | ----------------------------------- | -------------------------------- |
-| Unit testing        | All functions implemented           | All unit tests passed            |
-| Integration testing | Database integration is established | Database integration is verified |
-| System Testing      | App is ready to be locally deployed | Application flow is verified     |
-| Regression Testing  | Testing phase has begun             | Testing phase has ended          |
+| Phase              | Entry Criteria                      | Exit Criteria                |
+| ------------------ | ----------------------------------- | ---------------------------- |
+| Unit Testing       | All functions implemented           | All unit tests passed        |
+| System Testing     | App is ready to be locally deployed | Application flow is verified |
+| Regression Testing | Testing phase has begun             | Testing phase has ended      |
 
 ## Resources
 
@@ -82,3 +79,6 @@ This test plan ensures that the To-Do application will function correctly, meet 
 
 - Test case coverage (Percentage of test cases executed): 100%
 - Code coverage (Percentage of code executed by tests): ≥ 80%
+
+**Document Version:** 1.1  
+**Created:** 11/02/2025
