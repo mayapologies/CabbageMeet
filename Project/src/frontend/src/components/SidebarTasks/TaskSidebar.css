@@ -1,9 +1,9 @@
 .group-panel {
   background: #fbfef9;
   border-radius: 18px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid #d9eadb;
-  box-shadow: 0 12px 26px rgba(20, 64, 32, 0.08);
+  box-shadow: 0 10px 24px rgba(20, 64, 32, 0.07);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -103,28 +103,54 @@
 
 .group-form {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 1px solid #d3e7d6;
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: #f5fbf4;
 }
 
 .group-form input {
   flex: 1;
-  border: 1px solid #d3e7d6;
-  border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 0.8rem;
-  background: #f5fbf4;
+  border: none;
+  background: transparent;
+  font-size: 0.85rem;
+  color: #163722;
 }
 
-.group-form button {
+.group-form input::placeholder {
+  color: #8aa093;
+}
+
+.group-form input:focus {
+  outline: none;
+}
+
+.plus-pill {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
   border: none;
-  border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 0.8rem;
+  background: linear-gradient(135deg, #2f8f4e, #1f6e3b);
+  color: #f5fff6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-weight: 600;
-  cursor: pointer;
-  background: linear-gradient(135deg, #2c7a45, #1f5c32);
-  color: #f6fff8;
+  font-size: 1rem;
   flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.plus-pill:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.plus-pill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 

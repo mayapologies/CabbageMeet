@@ -17,6 +17,7 @@ export default function TaskSidebar({ groups = [], tasks = [], onAddGroup, onDel
 	}, [groups, tasks]);
 
 	const disableDelete = groups.length <= 1;
+	const canAddGroup = newGroup.trim().length > 0;
 
 	const handleSubmit = (e) => {
 		e.preventDefault();
@@ -64,13 +65,15 @@ export default function TaskSidebar({ groups = [], tasks = [], onAddGroup, onDel
 				))}
 			</ul>
 			<form className="group-form" onSubmit={handleSubmit}>
+				<button type="submit" className="plus-pill" aria-label="Add calendar" disabled={!canAddGroup}>
+					+
+				</button>
 				<input
 					type="text"
-					placeholder="Create group"
+					placeholder="Add calendar"
 					value={newGroup}
 					onChange={(e) => setNewGroup(e.target.value)}
 				/>
-				<button type="submit">Add</button>
 			</form>
 		</div>
 	);
