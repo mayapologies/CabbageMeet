@@ -1,42 +1,126 @@
-#root {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 2rem;
-  text-align: center;
+.cm-page {
+  min-height: 100vh;
+  padding: clamp(16px, 4vw, 56px);
+  background: #f1f8f3;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: filter 300ms;
-}
-.logo:hover {
-  filter: drop-shadow(0 0 2em #646cffaa);
-}
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafbaa);
+.cm-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin-bottom: 18px;
 }
 
-@keyframes logo-spin {
-  from {
-    transform: rotate(0deg);
+.cm-toolbar h1 {
+  margin: 0;
+  font-size: clamp(22px, 2vw, 30px);
+  color: #11361f;
+}
+
+.cm-toolbar-subtitle {
+  margin: 4px 0 0;
+  color: #5f7c63;
+  font-size: 0.95rem;
+}
+
+.cm-toolbar-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cm-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 8px 18px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  background: #d9f0dd;
+  color: #0f2b18;
+  cursor: pointer;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cm-btn:hover {
+  background: #c5e7cb;
+  box-shadow: 0 4px 12px rgba(16, 47, 30, 0.15);
+}
+
+.cm-btn.icon {
+  padding: 8px 12px;
+  font-size: 1rem;
+}
+
+.cm-btn.primary {
+  background: linear-gradient(135deg, #2f8f4e, #1f6e3b);
+  color: #f5fff6;
+}
+
+.cm-btn.primary:hover,
+.cm-btn.toggle.active {
+  background: linear-gradient(135deg, #2a7f44, #195f32);
+  color: #f5fff6;
+}
+
+.cm-btn.toggle {
+  background: #cfe8d4;
+  color: #0f2b18;
+}
+
+.cm-view-toggle {
+  display: inline-flex;
+  gap: 6px;
+  background: #e4f2e5;
+  padding: 4px;
+  border-radius: 999px;
+}
+
+.cm-nav-group {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.cm-calendar-area {
+  width: 100%;
+}
+
+.cm-layout {
+  display: flex;
+  gap: 36px;
+  align-items: flex-start;
+}
+
+.cm-sidebar {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cm-main-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .cm-toolbar {
+    flex-direction: column;
   }
-  to {
-    transform: rotate(360deg);
+  .cm-toolbar-actions {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  a:nth-of-type(2) .logo {
-    animation: logo-spin infinite 20s linear;
+@media (max-width: 1024px) {
+  .cm-layout {
+    flex-direction: column;
   }
-}
-
-.card {
-  padding: 2em;
-}
-
-.read-the-docs {
-  color: #888;
+  .cm-sidebar {
+    width: 100%;
+  }
 }
