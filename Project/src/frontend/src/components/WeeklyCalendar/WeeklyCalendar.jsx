@@ -39,7 +39,7 @@ export default function WeeklyCalendar({ events = [], weekDays = [], onSlotSelec
 		let offsetY = event.clientY - rect.top;
 		offsetY = Math.max(0, Math.min(offsetY, rect.height));
 		const minutesFromStart = Math.round(offsetY);
-		const absoluteMinutes = HOURS_START * 60 + minutesFromStart;
+		const absoluteMinutes = HOURS_START * 80 + minutesFromStart;
 		const timeLabel = minutesToTimeString(absoluteMinutes);
 		const dayInfo = dayMap.get(dayKey);
 		onSlotSelect({
@@ -80,7 +80,7 @@ export default function WeeklyCalendar({ events = [], weekDays = [], onSlotSelec
 							{/* hour rows background */}
 							<div
 								className="cm-day-content"
-								style={{ height: (HOURS_END - HOURS_START) * 60 }}
+								style={{ height: (HOURS_END - HOURS_START) * 80 }}
 								onClick={(e) => handleDayClick(day.key, e)}
 							>
 								{Array.from({ length: HOURS_END - HOURS_START }, (_, i) => (

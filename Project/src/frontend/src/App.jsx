@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import WeeklyCalendar from './components/WeeklyCalendar/WeeklyCalendar';
 import DayCalendar from './components/WeeklyCalendar/DayCalendar';
 import MonthCalendar from './components/WeeklyCalendar/MonthCalendar';
@@ -6,6 +6,7 @@ import YearCalendar from './components/WeeklyCalendar/YearCalendar';
 import MiniMonthPicker from './components/WeeklyCalendar/MiniMonthPicker';
 import TaskSidebar from './components/SidebarTasks/TaskSidebar';
 import TaskPopover from './components/TaskPopover/TaskPopover';
+import CoursePopover from './components/TaskPopover/CoursePopover';
 import { HOURS_START, minutesToTimeString, timeToMinutes } from './components/WeeklyCalendar/timeUtils';
 import './index.css';
 import './App.css';
@@ -19,19 +20,79 @@ const VIEW_BUTTONS = [
   { id: 'year', label: 'Year' },
 ];
 const JS_DAY_TO_KEY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const GROUP_COLORS = ['#4CAF50', '#F2B705', '#29B6F6', '#AB47BC', '#FF7043', '#8D6E63', '#00ACC1'];
-const DEFAULT_GROUPS = [
-  { id: 'grp-work', name: 'Work', color: '#4CAF50' },
-  { id: 'grp-study', name: 'Homework', color: '#F2B705' },
-  { id: 'grp-gym', name: 'Gym', color: '#29B6F6' },
+
+// Color palette for courses and groups
+const GROUP_COLORS = [
+  '#5B8DEF',
+  '#3FB69F',
+  '#E6A65C',
+  '#E47EA8',
+  '#8F73D6',
+  '#57C0E8',
+  '#F08F5A',
+  '#7CCF91'
 ];
 
-const sampleSchedule = [
-  { course: "CS 137", type: "LEC", day: "Mon", start: "10:00", end: "11:20", color: "#4CAF50" },
-  { course: "MATH 135", type: "TUT", day: "Wed", start: "14:30", end: "15:20", color: "#29B6F6" },
-  { course: "CS 137", type: "LAB", day: "Thu", start: "09:00", end: "10:20", color: "#AB47BC" },
-  { course: "ENGL 109", type: "LEC", day: "Tue", start: "13:00", end: "14:20", color: "#FF7043" },
+// Default personal groups
+const DEFAULT_PERSONAL_GROUPS = [
+  { id: 'grp-work', name: 'Personal', color: '#4CAF50', isCourse: false },
+  { id: 'grp-study', name: 'Work', color: '#F2B705', isCourse: false },
 ];
+
+// PBI-7: Helper to convert day abbreviations from backend to calendar format
+const DAY_MAP = {
+  'M': 'Mon',
+  'T': 'Tue',
+  'W': 'Wed',
+  'Th': 'Thu',
+  'F': 'Fri',
+  'S': 'Sat',
+  'Su': 'Sun',
+  'TBA': 'TBA', // For TBA/online classes
+
+  // Also handle if backend returns full names
+  'Mon': 'Mon',
+  'Tue': 'Tue',
+  'Wed': 'Wed',
+  'Thu': 'Thu',
+  'Fri': 'Fri',
+  'Sat': 'Sat',
+  'Sun': 'Sun'
+};
+
+// Helper to map days
+const mapDay = (day) => {
+  if (day === 'Th' || day === 'Thu') return 'Thu';
+  if (day === 'T' || day === 'Tue') return 'Tue';
+  return DAY_MAP[day] || day;
+};
+
+// Convert time to 24-hour format (handles both 12-hour and 24-hour inputs)
+const convertTo24Hour = (timeStr) => {
+  if (!timeStr) return '00:00';
+  
+  // If it's already in 24-hour format (HH:MM or HH:MM:SS), just return first 5 chars
+  if (!timeStr.match(/AM|PM/i)) {
+    // Remove seconds if present (HH:MM:SS -> HH:MM)
+    const parts = timeStr.split(':');
+    return `${parts[0].padStart(2, '0')}:${parts[1] || '00'}`;
+  }
+  
+  // Parse 12-hour format
+  const match = timeStr.match(/(\d+):(\d+)(AM|PM)/i);
+  if (!match) return '00:00';
+  
+  let [_, hours, minutes, period] = match;
+  hours = parseInt(hours);
+  
+  if (period.toUpperCase() === 'PM' && hours !== 12) {
+    hours += 12;
+  } else if (period.toUpperCase() === 'AM' && hours === 12) {
+    hours = 0;
+  }
+  
+  return `${String(hours).padStart(2, '0')}:${minutes}`;
+};
 
 const getWeekStart = (baseDate) => {
   const date = new Date(baseDate);
@@ -90,13 +151,114 @@ const buildStartDate = (dateISO, timeString) => {
 function App() {
   const [view, setView] = useState('week');
   const [currentDate, setCurrentDate] = useState(() => new Date());
-  const [taskGroups, setTaskGroups] = useState(DEFAULT_GROUPS);
+  
+  // Initialize with personal groups only (courses will be added from imported schedule)
+  const [taskGroups, setTaskGroups] = useState(DEFAULT_PERSONAL_GROUPS);
   const [tasks, setTasks] = useState([]);
+  
+  // Store imported course schedule
+  const [courseSchedule, setCourseSchedule] = useState([]);
+  const [importedScheduleId, setImportedScheduleId] = useState(null);
+  
   const [popover, setPopover] = useState({ open: false, position: { x: 0, y: 0 }, data: null });
+  const [coursePopover, setCoursePopover] = useState({ open: false, position: { x: 0, y: 0 }, data: null });
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [scheduleInput, setScheduleInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [importMethod, setImportMethod] = useState('quest');
+
+  // Fetch latest schedule on mount
+  useEffect(() => {
+    fetchLatestSchedule();
+  }, []);
+
+  // Fetch the latest imported schedule from backend
+  const fetchLatestSchedule = async () => {
+    try {
+      const response = await fetch('http://localhost:5001/api/schedules/latest');
+      const data = await response.json();
+      
+      if (data.success && data.schedule) {
+        processImportedSchedule(data.schedule);
+        setImportedScheduleId(data.schedule.schedule_id);
+      }
+    } catch (error) {
+      console.log('No existing schedule found or error fetching:', error);
+    }
+  };
+
+  // Process imported schedule and create course groups
+  const processImportedSchedule = (schedule) => {
+    const courses = schedule.courses || [];
+    const courseEvents = [];
+    const courseGroupsMap = new Map();
+    
+    // Extract unique courses and assign colors
+    courses.forEach((course, index) => {
+      const courseCode = course.course_code;
+      
+      // Create course group if it doesn't exist
+      if (!courseGroupsMap.has(courseCode)) {
+        const color = GROUP_COLORS[courseGroupsMap.size % GROUP_COLORS.length];
+        courseGroupsMap.set(courseCode, {
+          id: `course-grp-${courseCode.replace(/\s+/g, '-')}`,
+          name: courseCode,
+          color: color,
+          isCourse: true,
+        });
+      }
+      
+      // Convert meetings to calendar events
+      course.meetings.forEach(meeting => {
+        if (!meeting.days || meeting.days.length === 0) {
+          console.warn('Meeting has no days:', meeting);
+          return;
+        }
+        
+        // Skip meetings with TBA days or null times (online courses)
+        if (meeting.days.includes('TBA') || !meeting.start_time || !meeting.end_time) {
+          console.log('Skipping TBA/online meeting:', meeting);
+          return;
+        }
+        
+        meeting.days.forEach(day => {
+          const mappedDay = mapDay(day);
+          
+          if (!mappedDay || mappedDay === 'TBA') {
+            console.warn(`Skipping unknown day: "${day}"`);
+            return;
+          }
+          
+          const startTime = convertTo24Hour(meeting.start_time);
+          const endTime = convertTo24Hour(meeting.end_time);
+          
+          courseEvents.push({
+            id: createId('course-event'),
+            courseId: course.course_id,
+            course: courseCode,
+            type: meeting.component || course.component || 'LEC',
+            day: mappedDay,
+            start: startTime,
+            end: endTime,
+            location: meeting.location || '',
+            instructor: meeting.instructor || '',
+            startDate: meeting.start_date, // Add date range for filtering
+            endDate: meeting.end_date,
+          });
+        });
+      });
+    });
+    
+    // Update state with course groups and events
+    const newCourseGroups = Array.from(courseGroupsMap.values());
+    setTaskGroups(prev => {
+      // Keep personal groups, replace course groups
+      const personalGroups = prev.filter(g => !g.isCourse);
+      return [...newCourseGroups, ...personalGroups];
+    });
+    
+    setCourseSchedule(courseEvents);
+  };
 
   const weekDays = useMemo(() => buildWeekDays(currentDate), [currentDate]);
   const weekSubtitle = useMemo(() => formatWeekRange(weekDays), [weekDays]);
@@ -129,10 +291,17 @@ function App() {
   }, [view, daySubtitle, weekSubtitle, monthSubtitle, yearSubtitle]);
 
   const currentDayKey = DAY_KEY_BY_JS_INDEX[currentDate.getDay()];
-  const defaultGroupId = taskGroups[0]?.id ?? null;
+  const defaultGroupId = taskGroups.find(g => !g.isCourse)?.id ?? taskGroups[0]?.id ?? null;
 
+  // Combine course schedule and personal tasks into calendar events
   const calendarEvents = useMemo(() => {
-    return tasks.map((task) => {
+    // Get the current week's date range
+    const weekStart = getWeekStart(currentDate);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekEnd.getDate() + 6);
+    
+    // Personal task events
+    const taskEvents = tasks.map((task) => {
       const start = new Date(task.startISO);
       const end = new Date(start.getTime() + task.duration * 60000);
       const group = taskGroups.find((g) => g.id === task.groupId);
@@ -143,10 +312,47 @@ function App() {
         start: toTimeString(start),
         end: toTimeString(end),
         color: group?.color ?? '#CBD5F5',
-        metadata: { taskId: task.id },
+        metadata: { taskId: task.id, eventType: 'task' },
       };
     });
-  }, [tasks, taskGroups]);
+    
+    // Course events with color coding from their groups
+    // Filter by date range - only show events that overlap with current week
+    const courseEvents = courseSchedule
+      .filter((event) => {
+        // If event has no dates, show it always
+        if (!event.startDate || !event.endDate) return true;
+        
+        const eventStart = new Date(event.startDate);
+        const eventEnd = new Date(event.endDate);
+        
+        // Check if event date range overlaps with current week
+        return eventStart <= weekEnd && eventEnd >= weekStart;
+      })
+      .map((event) => {
+        const courseGroup = taskGroups.find(g => g.name === event.course && g.isCourse);
+        return {
+          ...event,
+          color: courseGroup?.color ?? '#CBD5F5',
+          metadata: { courseEventId: event.id, eventType: 'course' },
+        };
+      });
+    
+    return [...courseEvents, ...taskEvents];
+  }, [tasks, taskGroups, courseSchedule, currentDate]);
+
+  // Calculate group counts
+  const groupsWithCounts = useMemo(() => {
+    return taskGroups.map(group => {
+      let count = 0;
+      if (group.isCourse) {
+        count = courseSchedule.filter(e => e.course === group.name).length;
+      } else {
+        count = tasks.filter(t => t.groupId === group.id).length;
+      }
+      return { ...group, count };
+    });
+  }, [taskGroups, courseSchedule, tasks]);
 
   const emptyForm = useMemo(() => {
     const startOfDay = new Date(currentDate);
@@ -181,7 +387,17 @@ function App() {
     });
   };
 
+  // Open course event editor
+  const openCoursePopover = (data, anchor) => {
+    setCoursePopover({
+      open: true,
+      position: anchor ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+      data: data,
+    });
+  };
+
   const closePopover = () => setPopover({ open: false, position: { x: 0, y: 0 }, data: null });
+  const closeCoursePopover = () => setCoursePopover({ open: false, position: { x: 0, y: 0 }, data: null });
 
   const handleSlotSelect = ({ dayDate, minutesFromStart, clientX, clientY }) => {
     if (!dayDate || !defaultGroupId) return;
@@ -195,28 +411,52 @@ function App() {
     );
   };
 
+  // Handle event clicks (both tasks and courses)
   const handleEventSelect = (metadata, event) => {
-    if (!metadata?.taskId) return;
-    const task = tasks.find((t) => t.id === metadata.taskId);
-    if (!task) return;
-    const start = new Date(task.startISO);
-    const dayDate = new Date(start);
-    dayDate.setHours(0, 0, 0, 0);
+    if (!metadata) return;
+    
     const anchor = event
       ? { x: event.clientX, y: event.clientY }
       : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-    openTaskPopover(
-      {
-        id: task.id,
-        title: task.title,
-        groupId: task.groupId,
-        dateISO: dayDate.toISOString(),
-        dayLabel: formatDayLabel(start),
-        startTime: toTimeString(start),
-        duration: task.duration,
-      },
-      anchor
-    );
+    
+    // Handle personal task events
+    if (metadata.taskId) {
+      const task = tasks.find((t) => t.id === metadata.taskId);
+      if (!task) return;
+      const start = new Date(task.startISO);
+      const dayDate = new Date(start);
+      dayDate.setHours(0, 0, 0, 0);
+      openTaskPopover(
+        {
+          id: task.id,
+          title: task.title,
+          groupId: task.groupId,
+          dateISO: dayDate.toISOString(),
+          dayLabel: formatDayLabel(start),
+          startTime: toTimeString(start),
+          duration: task.duration,
+        },
+        anchor
+      );
+    }
+    // Handle course events
+    else if (metadata.courseEventId) {
+      const courseEvent = courseSchedule.find((e) => e.id === metadata.courseEventId);
+      if (!courseEvent) return;
+      openCoursePopover(
+        {
+          id: courseEvent.id,
+          course: courseEvent.course,
+          type: courseEvent.type,
+          day: courseEvent.day,
+          start: courseEvent.start,
+          end: courseEvent.end,
+          location: courseEvent.location,
+          instructor: courseEvent.instructor,
+        },
+        anchor
+      );
+    }
   };
 
   const handleSaveTask = (form) => {
@@ -236,23 +476,80 @@ function App() {
     closePopover();
   };
 
+  const handleSaveCourse = (form) => {
+    if (!form.course?.trim()) return;
+    
+    const payload = {
+      id: form.id ?? createId('course-event'),
+      course: form.course.trim(),
+      type: form.type || 'LEC',
+      day: form.day,
+      start: form.start,
+      end: form.end,
+      location: form.location || '',
+      instructor: form.instructor || '',
+    };
+    
+    setCourseSchedule((prev) => {
+      const exists = prev.some((event) => event.id === payload.id);
+      return exists 
+        ? prev.map((event) => (event.id === payload.id ? payload : event)) 
+        : [...prev, payload];
+    });
+    
+    // If this is a new course, create a group for it
+    const courseExists = taskGroups.some(g => g.name === payload.course && g.isCourse);
+    if (!courseExists) {
+      const courseGroupCount = taskGroups.filter(g => g.isCourse).length;
+      const newColor = GROUP_COLORS[courseGroupCount % GROUP_COLORS.length];
+      setTaskGroups(prev => [...prev, {
+        id: `course-grp-${payload.course.replace(/\s+/g, '-')}`,
+        name: payload.course,
+        color: newColor,
+        isCourse: true,
+      }]);
+    }
+    
+    closeCoursePopover();
+  };
+
   const handleDeleteTask = (taskId) => {
     setTasks((prev) => prev.filter((task) => task.id !== taskId));
     closePopover();
   };
 
+  // Delete course event
+  const handleDeleteCourse = (courseId) => {
+    setCourseSchedule((prev) => prev.filter((event) => event.id !== courseId));
+    closeCoursePopover();
+  };
+
   const handleAddGroup = (label) => {
     const trimmed = label.trim();
     if (!trimmed) return;
-    const color = GROUP_COLORS[taskGroups.length % GROUP_COLORS.length];
-    setTaskGroups((prev) => [...prev, { id: createId('grp'), name: trimmed, color }]);
+    const personalGroupCount = taskGroups.filter(g => !g.isCourse).length;
+    const color = GROUP_COLORS[personalGroupCount % GROUP_COLORS.length];
+    setTaskGroups((prev) => [...prev, { id: createId('grp'), name: trimmed, color, isCourse: false }]);
   };
 
   const handleDeleteGroup = (groupId) => {
-    if (taskGroups.length <= 1) return;
+    const groupToDelete = taskGroups.find(g => g.id === groupId);
+    
+    // If deleting a course group, delete all its events
+    if (groupToDelete?.isCourse) {
+      setCourseSchedule(prev => prev.filter(e => e.course !== groupToDelete.name));
+      setTaskGroups(prev => prev.filter(g => g.id !== groupId));
+      return;
+    }
+    
+    // For personal groups
+    const nonCourseGroups = taskGroups.filter(g => !g.isCourse);
+    if (nonCourseGroups.length <= 1) return;
+    
     const filtered = taskGroups.filter((group) => group.id !== groupId);
-    const fallbackId = filtered[0]?.id ?? null;
+    const fallbackId = filtered.find(g => !g.isCourse)?.id ?? null;
     setTaskGroups(filtered);
+    
     if (fallbackId) {
       setTasks((prev) => prev.map((task) => (task.groupId === groupId ? { ...task, groupId: fallbackId } : task)));
     } else {
@@ -286,9 +583,11 @@ function App() {
   const handleToday = () => {
     setCurrentDate(new Date());
   };
+  
   const handleMiniMonthNavigate = (direction) => {
     setCurrentDate((prev) => shiftMonthDate(prev, direction));
   };
+  
   const handleMiniSelect = (date) => {
     setCurrentDate(new Date(date.getFullYear(), date.getMonth(), date.getDate()));
   };
@@ -324,6 +623,7 @@ function App() {
     }
   };
 
+  // Update group colors (works for both courses and personal groups)
   const handleUpdateGroupColor = (groupId, color) => {
     setTaskGroups((prev) =>
       prev.map((group) => (group.id === groupId ? { ...group, color } : group))
@@ -348,6 +648,15 @@ function App() {
       const data = await response.json();
       if (data.success) {
         alert(`Schedule imported successfully! Found ${data.coursesCount} courses.`);
+        // Fetch the newly imported schedule
+        if (data.scheduleId) {
+          const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
+          const scheduleData = await scheduleResponse.json();
+          if (scheduleData.success) {
+            processImportedSchedule(scheduleData.schedule);
+            setImportedScheduleId(data.scheduleId);
+          }
+        }
         handleCloseImportDialog();
       } else {
         alert(`Error: ${data.error}\n${data.details || ''}`);
@@ -366,7 +675,7 @@ function App() {
 
     const fileContent = await file.text();
     await importSchedule(
-      'http://localhost:5000/api/schedules/icalendar',
+      'http://localhost:5001/api/schedules/icalendar',
       { icalContent: fileContent },
       'Failed to import iCalendar file. Please check that the backend is running and try again.'
     );
@@ -375,7 +684,7 @@ function App() {
 
   const handleQuestSubmit = async () => {
     await importSchedule(
-      'http://localhost:5000/api/schedules',
+      'http://localhost:5001/api/schedules',
       { scheduleText: scheduleInput },
       'Failed to import schedule. Please check that the backend is running and try again.'
     );
@@ -384,7 +693,7 @@ function App() {
   return (
     <div className="cm-page">
       <header className="cm-toolbar">
-      <div>
+        <div>
           <h1>CabbageMeet — Calendar</h1>
           <p className="cm-toolbar-subtitle">{viewSubtitle}</p>
         </div>
@@ -393,7 +702,7 @@ function App() {
           <div className="cm-nav-group">
             <button className="cm-btn icon" onClick={() => shiftDate(-1)}>‹</button>
             <button className="cm-btn icon" onClick={() => shiftDate(1)}>›</button>
-      </div>
+          </div>
           <div className="cm-view-toggle">
             {VIEW_BUTTONS.map((option) => (
               <button
@@ -402,7 +711,7 @@ function App() {
                 onClick={() => setView(option.id)}
               >
                 {option.label}
-        </button>
+              </button>
             ))}
           </div>
           <button className="cm-btn primary" type="button" onClick={handleImportClick}>
@@ -420,7 +729,7 @@ function App() {
               onSelectDate={handleMiniSelect}
             />
             <TaskSidebar
-              groups={taskGroups}
+              groups={groupsWithCounts}
               tasks={tasks}
               onAddGroup={handleAddGroup}
               onDeleteGroup={handleDeleteGroup}
@@ -432,15 +741,29 @@ function App() {
           </section>
         </div>
       </main>
+      
+      {/* Task/Personal event popover */}
       <TaskPopover
         open={popover.open}
         position={popover.position}
-        groups={taskGroups}
+        groups={taskGroups.filter(g => !g.isCourse)}
         initialData={popover.data ?? emptyForm}
         onSave={handleSaveTask}
         onDelete={handleDeleteTask}
         onClose={closePopover}
       />
+      
+      {/* Course event popover */}
+      <CoursePopover
+        open={coursePopover.open}
+        position={coursePopover.position}
+        initialData={coursePopover.data}
+        onSave={handleSaveCourse}
+        onDelete={handleDeleteCourse}
+        onClose={closeCoursePopover}
+      />
+      
+      {/* Import dialog */}
       {showImportDialog && (
         <div className="modal-overlay" onClick={handleCloseImportDialog}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
@@ -527,7 +850,7 @@ function App() {
           </div>
         </div>
       )}
-      </div>
+    </div>
   );
 }
 
