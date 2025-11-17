@@ -14,6 +14,23 @@ from datetime import datetime, time, date
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 
+# Helper functions
+def serialize_time(time_obj):
+    """Convert time object to string for JSON serialization."""
+    if time_obj is None:
+        return None
+    if isinstance(time_obj, str):
+        return time_obj
+    return time_obj.strftime("%H:%M:%S") if hasattr(time_obj, 'strftime') else str(time_obj)
+
+def serialize_date(date_obj):
+    """Convert date object to string for JSON serialization."""
+    if date_obj is None:
+        return None
+    if isinstance(date_obj, str):
+        return date_obj
+    return date_obj.strftime("%Y-%m-%d") if hasattr(date_obj, 'strftime') else str(date_obj)
+
 # Database file path (in the backend directory)
 DB_PATH = Path(__file__).parent / 'cabbagemeet.db'
 
@@ -178,6 +195,7 @@ def init_db():
             instructor TEXT,
             start_date DATE,
             end_date DATE,
+            component TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
@@ -251,11 +269,11 @@ def save_schedule_to_db(schedule, user_id: Optional[str] = None) -> int:
                     cursor.execute(
                         """INSERT INTO meetings 
                            (course_id, day_of_week, start_time, end_time,
-                            location, instructor, start_date, end_date)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                            location, instructor, start_date, end_date, component)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (course_id, day, start_time_obj, end_time_obj,
                          meeting.location, meeting.instructor,
-                         start_date_obj, end_date_obj)
+                         start_date_obj, end_date_obj, meeting.component)
                     )
         
         conn.commit()
@@ -339,17 +357,19 @@ def get_schedule_from_db(schedule_id: int) -> Optional[Dict[str, Any]]:
                     meeting_row['instructor'],
                     meeting_row['start_date'],
                     meeting_row['end_date']
+                    
                 )
                 
                 if key not in meetings_grouped:
                     meetings_grouped[key] = {
                         'days': [],
-                        'start_time': meeting_row['start_time'],
-                        'end_time': meeting_row['end_time'],
+                        'start_time': serialize_time(meeting_row['start_time']),
+                        'end_time': serialize_time(meeting_row['end_time']),
                         'location': meeting_row['location'],
                         'instructor': meeting_row['instructor'],
-                        'start_date': meeting_row['start_date'],
-                        'end_date': meeting_row['end_date']
+                        'start_date': serialize_date(meeting_row['start_date']),
+                        'end_date': serialize_date(meeting_row['end_date']),
+                        'component': meeting_row['component'] or ''
                     }
                 
                 # Add the day to the days list
@@ -396,5 +416,21 @@ def get_user_schedules(user_id: str) -> List[Dict[str, Any]]:
         
         return schedules
         
+    finally:
+        conn.close()
+
+def add_component_to_meetings():
+    """Add component column to meetings table if it doesn't exist."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("ALTER TABLE meetings ADD COLUMN component TEXT")
+        conn.commit()
+        print("Added component column to meetings table")
+    except Exception as e:
+        if "duplicate column name" in str(e).lower():
+            print("Component column already exists")
+        else:
+            print(f"Error adding component column: {e}")
     finally:
         conn.close()

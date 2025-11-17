@@ -6,16 +6,10 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 
 from schedule_parser import parse_quest_schedule, parse_icalendar, ScheduleParseError
-from database import init_db, save_schedule_to_db
-
+from database import init_db, save_schedule_to_db, get_schedule_from_db, get_user_schedules
 
 def create_app() -> Flask:
-    """Create and configure the Flask application.
-
-    This simplified version intentionally avoids loading `.env` files because
-    you indicated you don't use env files. Environment variables are read
-    directly from the OS environment.
-    """
+    """Create and configure the Flask application."""
     app = Flask(__name__)
     CORS(app)
 
@@ -109,6 +103,46 @@ def create_app() -> Flask:
             return jsonify({"success": False, "error": "Invalid format. Please retry.", "details": str(e)}), 400
         except Exception as e:
             return _handle_import_error(e, "iCalendar file")
+
+    @app.route("/api/schedules/<int:schedule_id>", methods=["GET"])
+    def get_schedule(schedule_id):
+        """Get a specific schedule by ID."""
+        try:
+            schedule = get_schedule_from_db(schedule_id)
+            if not schedule:
+                return jsonify({"success": False, "error": "Schedule not found"}), 404
+            
+            return jsonify({"success": True, "schedule": schedule}), 200
+        except Exception as e:
+            return _handle_import_error(e, "schedule retrieval")
+
+    @app.route("/api/schedules/latest", methods=["GET"])
+    def get_latest_schedule():
+        """Get the most recently imported schedule."""
+        try:
+            user_id = request.args.get("userId")
+            schedules = get_user_schedules(user_id) if user_id else []
+            
+            if not schedules:
+                # If no user schedules, get the most recent schedule from any user
+                import sqlite3
+                from database import get_db_connection
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute("SELECT schedule_id FROM schedules ORDER BY created_at DESC LIMIT 1")
+                row = cursor.fetchone()
+                conn.close()
+                
+                if row:
+                    schedule = get_schedule_from_db(row['schedule_id'])
+                    if schedule:
+                        return jsonify({"success": True, "schedule": schedule}), 200
+                
+                return jsonify({"success": False, "error": "No schedules found"}), 404
+            
+            return jsonify({"success": True, "schedule": schedules[0]}), 200
+        except Exception as e:
+            return _handle_import_error(e, "schedule retrieval")
 
     return app
 

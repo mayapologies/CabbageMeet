@@ -20,7 +20,7 @@ class ScheduleParseError(Exception):
 
 class Meeting:
     def __init__(self, days: List[str], start_time: str, end_time: str, 
-                 location: str, instructor: str, start_date: str, end_date: str):
+                 location: str, instructor: str, start_date: str, end_date: str, component: str = ""):
         self.days = days
         self.start_time = start_time
         self.end_time = end_time
@@ -28,6 +28,7 @@ class Meeting:
         self.instructor = instructor
         self.start_date = start_date
         self.end_date = end_date
+        self.component = component
     
     def to_dict(self):
         return {
@@ -37,7 +38,8 @@ class Meeting:
             'location': self.location,
             'instructor': self.instructor,
             'start_date': self.start_date,
-            'end_date': self.end_date
+            'end_date': self.end_date,
+            'component': self.component
         }
 
 class Course:
@@ -192,7 +194,7 @@ def parse_course(text: str) -> Course:
             
             # Parse the meeting
             if days_and_times and dates:
-                meeting = parse_meeting_line(days_and_times, room, instructor, dates)
+                meeting = parse_meeting_line(days_and_times, room, instructor, dates, current_component)
                 if meeting:
                     course.meetings.append(meeting)
                     # Add instructor to course instructors list
@@ -218,7 +220,7 @@ def parse_course(text: str) -> Course:
             dates = lines[dates_line].strip() if dates_line < len(lines) else ""
             
             if days_and_times and dates:
-                meeting = parse_meeting_line(days_and_times, room, instructor, dates)
+                meeting = parse_meeting_line(days_and_times, room, instructor, dates, current_component)
                 if meeting:
                     course.meetings.append(meeting)
                     if instructor and instructor != "To be Announced" and instructor not in course.instructors:
@@ -230,7 +232,7 @@ def parse_course(text: str) -> Course:
     
     return course
 
-def parse_meeting_line(days_and_times: str, room: str, instructor: str, dates: str):
+def parse_meeting_line(days_and_times: str, room: str, instructor: str, dates: str, component: str = ""):
     """Parse a single meeting line"""
     # Parse days and times
     # Format: "MWF 10:30AM - 11:20AM" or "TBA"
@@ -245,12 +247,13 @@ def parse_meeting_line(days_and_times: str, room: str, instructor: str, dates: s
                 location=room,
                 instructor=instructor,
                 start_date=date_match.group(1),
-                end_date=date_match.group(2)
+                end_date=date_match.group(2),
+                component=component
             )
         return None
     
     # Parse regular time format
-    time_match = re.match(r'([MTWF]+|T|Th)\s+(\d{1,2}:\d{2}[AP]M)\s+-\s+(\d{1,2}:\d{2}[AP]M)', days_and_times)
+    time_match = re.match(r'((?:Th|[MTWF])+)\s+(\d{1,2}:\d{2}[AP]M)\s+-\s+(\d{1,2}:\d{2}[AP]M)', days_and_times)
     if not time_match:
         return None
     
@@ -275,7 +278,8 @@ def parse_meeting_line(days_and_times: str, room: str, instructor: str, dates: s
         location=room,
         instructor=instructor,
         start_date=start_date,
-        end_date=end_date
+        end_date=end_date,
+        component=component
     )
 
 def parse_quest_schedule(text: str) -> Schedule:
