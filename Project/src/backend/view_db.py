@@ -4,7 +4,7 @@ View database contents for CabbageMeet.
 This script prints all data from the database in a readable format.
 """
 
-from database import get_db_connection
+from src.backend.database import get_db_connection
 
 
 def print_database():
