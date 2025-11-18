@@ -167,10 +167,12 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [importMethod, setImportMethod] = useState('quest');
 
-  // Fetch latest schedule on mount
+ // Fetch latest schedule and personal events on mount
   useEffect(() => {
+    loadTaskGroups();
     fetchLatestSchedule();
-  }, []);
+    loadPersonalEvents();
+}, []);
 
   // Fetch the latest imported schedule from backend
   const fetchLatestSchedule = async () => {
@@ -188,77 +190,84 @@ function App() {
   };
 
   // Process imported schedule and create course groups
-  const processImportedSchedule = (schedule) => {
-    const courses = schedule.courses || [];
-    const courseEvents = [];
-    const courseGroupsMap = new Map();
-    
-    // Extract unique courses and assign colors
-    courses.forEach((course, index) => {
-      const courseCode = course.course_code;
-      
-      // Create course group if it doesn't exist
-      if (!courseGroupsMap.has(courseCode)) {
-        const color = GROUP_COLORS[courseGroupsMap.size % GROUP_COLORS.length];
-        courseGroupsMap.set(courseCode, {
-          id: `course-grp-${courseCode.replace(/\s+/g, '-')}`,
-          name: courseCode,
-          color: color,
-          isCourse: true,
-        });
+ const processImportedSchedule = async (schedule) => {
+  const courses = schedule.courses || [];
+  const courseEvents = [];
+  const courseGroupsMap = new Map();
+
+  // Extract unique courses and assign colors
+  courses.forEach((course, index) => {
+    const courseCode = course.course_code;
+
+    // Create course group if it doesn't exist
+    if (!courseGroupsMap.has(courseCode)) {
+      const color = GROUP_COLORS[courseGroupsMap.size % GROUP_COLORS.length];
+      courseGroupsMap.set(courseCode, {
+        id: `course-grp-${courseCode.replace(/\s+/g, '-')}`,
+        name: courseCode,
+        color: color,
+        isCourse: true,
+      });
+    }
+
+    // Convert meetings to calendar events
+    course.meetings.forEach(meeting => {
+      if (!meeting.days || meeting.days.length === 0) {
+        console.warn('Meeting has no days:', meeting);
+        return;
       }
-      
-      // Convert meetings to calendar events
-      course.meetings.forEach(meeting => {
-        if (!meeting.days || meeting.days.length === 0) {
-          console.warn('Meeting has no days:', meeting);
+
+      // Skip meetings with TBA days or null times (online courses)
+      if (meeting.days.includes('TBA') || !meeting.start_time || !meeting.end_time) {
+        console.log('Skipping TBA/online meeting:', meeting);
+        return;
+      }
+
+      meeting.days.forEach(day => {
+        const mappedDay = mapDay(day);
+
+        if (!mappedDay || mappedDay === 'TBA') {
+          console.warn(`Skipping unknown day: "${day}"`);
           return;
         }
-        
-        // Skip meetings with TBA days or null times (online courses)
-        if (meeting.days.includes('TBA') || !meeting.start_time || !meeting.end_time) {
-          console.log('Skipping TBA/online meeting:', meeting);
-          return;
-        }
-        
-        meeting.days.forEach(day => {
-          const mappedDay = mapDay(day);
-          
-          if (!mappedDay || mappedDay === 'TBA') {
-            console.warn(`Skipping unknown day: "${day}"`);
-            return;
-          }
-          
-          const startTime = convertTo24Hour(meeting.start_time);
-          const endTime = convertTo24Hour(meeting.end_time);
-          
-          courseEvents.push({
-            id: createId('course-event'),
-            courseId: course.course_id,
-            course: courseCode,
-            type: meeting.component || course.component || 'LEC',
-            day: mappedDay,
-            start: startTime,
-            end: endTime,
-            location: meeting.location || '',
-            instructor: meeting.instructor || '',
-            startDate: meeting.start_date, // Add date range for filtering
-            endDate: meeting.end_date,
-          });
+
+        const startTime = convertTo24Hour(meeting.start_time);
+        const endTime = convertTo24Hour(meeting.end_time);
+
+        courseEvents.push({
+          id: createId('course-event'),
+          courseId: course.course_id,
+          course: courseCode,
+          type: meeting.component || course.component || 'LEC',
+          day: mappedDay,       // Display day (Mon, Tue, Wed)
+          originalDay: day,     // Original DB day (M, T, W, Th)
+          start: startTime,
+          end: endTime,
+          location: meeting.location || '',
+          instructor: meeting.instructor || '',
+          startDate: meeting.start_date,
+          endDate: meeting.end_date,
         });
       });
     });
-    
-    // Update state with course groups and events
-    const newCourseGroups = Array.from(courseGroupsMap.values());
-    setTaskGroups(prev => {
-      // Keep personal groups, replace course groups
-      const personalGroups = prev.filter(g => !g.isCourse);
-      return [...newCourseGroups, ...personalGroups];
-    });
-    
-    setCourseSchedule(courseEvents);
-  };
+  });
+
+  // Update state with course groups and events
+  const newCourseGroups = Array.from(courseGroupsMap.values());
+
+  // Save course groups to database
+  for (const group of newCourseGroups) {
+    await saveTaskGroupToDB(group);
+  }
+
+  setTaskGroups(prev => {
+    const personalGroups = prev.filter(g => !g.isCourse);
+    return [...newCourseGroups, ...personalGroups];
+  });
+
+  setCourseSchedule(courseEvents);
+};
+
 
   const weekDays = useMemo(() => buildWeekDays(currentDate), [currentDate]);
   const weekSubtitle = useMemo(() => formatWeekRange(weekDays), [weekDays]);
@@ -411,70 +420,88 @@ function App() {
     );
   };
 
-  // Handle event clicks (both tasks and courses)
-  const handleEventSelect = (metadata, event) => {
-    if (!metadata) return;
-    
-    const anchor = event
-      ? { x: event.clientX, y: event.clientY }
-      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-    
-    // Handle personal task events
-    if (metadata.taskId) {
-      const task = tasks.find((t) => t.id === metadata.taskId);
-      if (!task) return;
-      const start = new Date(task.startISO);
-      const dayDate = new Date(start);
-      dayDate.setHours(0, 0, 0, 0);
-      openTaskPopover(
-        {
-          id: task.id,
-          title: task.title,
-          groupId: task.groupId,
-          dateISO: dayDate.toISOString(),
-          dayLabel: formatDayLabel(start),
-          startTime: toTimeString(start),
-          duration: task.duration,
-        },
-        anchor
-      );
-    }
-    // Handle course events
-    else if (metadata.courseEventId) {
-      const courseEvent = courseSchedule.find((e) => e.id === metadata.courseEventId);
-      if (!courseEvent) return;
-      openCoursePopover(
-        {
-          id: courseEvent.id,
-          course: courseEvent.course,
-          type: courseEvent.type,
-          day: courseEvent.day,
-          start: courseEvent.start,
-          end: courseEvent.end,
-          location: courseEvent.location,
-          instructor: courseEvent.instructor,
-        },
-        anchor
-      );
-    }
-  };
+ const handleEventSelect = (metadata, event) => {
+  if (!metadata) return;
+  
+  const anchor = event
+    ? { x: event.clientX, y: event.clientY }
+    : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  
+  // Handle personal task events
+  if (metadata.taskId) {
+    const task = tasks.find((t) => t.id === metadata.taskId);
+    if (!task) return;
+    const start = new Date(task.startISO);
+    const dayDate = new Date(start);
+    dayDate.setHours(0, 0, 0, 0);
+    openTaskPopover(
+      {
+        id: task.id,
+        dbId: task.dbId, // Include dbId
+        title: task.title,
+        groupId: task.groupId,
+        dateISO: dayDate.toISOString(),
+        dayLabel: formatDayLabel(start),
+        startTime: toTimeString(start),
+        duration: task.duration,
+      },
+      anchor
+    );
+  }
+  
+  // Handle course events
+  else if (metadata.courseEventId) {
+    const courseEvent = courseSchedule.find((e) => e.id === metadata.courseEventId);
+    if (!courseEvent) return;
+    openCoursePopover(
+      {
+        id: courseEvent.id,
+        courseId: courseEvent.courseId,
+        course: courseEvent.course,
+        type: courseEvent.type,
+        day: courseEvent.day,
+        start: courseEvent.start,
+        end: courseEvent.end,
+        location: courseEvent.location,
+        instructor: courseEvent.instructor,
+      },
+      anchor
+    );
+  }
+};
 
-  const handleSaveTask = (form) => {
-    if (!form.title.trim() || !form.groupId) return;
-    const startDate = buildStartDate(form.dateISO, form.startTime);
-    const payload = {
-      id: form.id ?? createId('task'),
-      title: form.title.trim(),
-      groupId: form.groupId,
-      startISO: startDate.toISOString(),
-      duration: Number(form.duration) || 60,
-    };
-    setTasks((prev) => {
-      const exists = prev.some((task) => task.id === payload.id);
-      return exists ? prev.map((task) => (task.id === payload.id ? payload : task)) : [...prev, payload];
-    });
-    closePopover();
+const handleSaveTask = async (form) => {
+  if (!form.title.trim() || !form.groupId) return;
+  const startDate = buildStartDate(form.dateISO, form.startTime);
+  
+  const payload = {
+    id: form.id ?? createId('task'),
+    dbId: form.dbId, // Preserve dbId if editing existing task
+    title: form.title.trim(),
+    groupId: form.groupId,
+    startISO: startDate.toISOString(),
+    duration: Number(form.duration) || 60,
   };
+  
+  // Save to database
+  const dbId = await savePersonalEventToDB(payload);
+  
+  if (dbId && !payload.dbId) {
+    // New event - add the DB ID
+    payload.dbId = dbId;
+    payload.id = `task-${dbId}`;
+  }
+  
+  // Update local state
+  setTasks((prev) => {
+    const exists = prev.some((task) => task.id === payload.id);
+    return exists 
+      ? prev.map((task) => (task.id === payload.id ? payload : task)) 
+      : [...prev, payload];
+  });
+  
+  closePopover();
+};
 
   const handleSaveCourse = (form) => {
     if (!form.course?.trim()) return;
@@ -513,49 +540,163 @@ function App() {
     closeCoursePopover();
   };
 
-  const handleDeleteTask = (taskId) => {
+  const handleDeleteTask = async (taskId) => {
+    const task = tasks.find(t => t.id === taskId);
+    
+    // Delete from database if it has a dbId
+    if (task?.dbId) {
+      const success = await deletePersonalEventFromDB(task.dbId);
+      if (!success) {
+        alert('Failed to delete event from database');
+        return;
+      }
+    }
+    
+    // Remove from local state
     setTasks((prev) => prev.filter((task) => task.id !== taskId));
     closePopover();
   };
-
-  // Delete course event
-  const handleDeleteCourse = (courseId) => {
-    setCourseSchedule((prev) => prev.filter((event) => event.id !== courseId));
-    closeCoursePopover();
-  };
-
-  const handleAddGroup = (label) => {
-    const trimmed = label.trim();
-    if (!trimmed) return;
-    const personalGroupCount = taskGroups.filter(g => !g.isCourse).length;
-    const color = GROUP_COLORS[personalGroupCount % GROUP_COLORS.length];
-    setTaskGroups((prev) => [...prev, { id: createId('grp'), name: trimmed, color, isCourse: false }]);
-  };
-
-  const handleDeleteGroup = (groupId) => {
-    const groupToDelete = taskGroups.find(g => g.id === groupId);
-    
-    // If deleting a course group, delete all its events
-    if (groupToDelete?.isCourse) {
-      setCourseSchedule(prev => prev.filter(e => e.course !== groupToDelete.name));
-      setTaskGroups(prev => prev.filter(g => g.id !== groupId));
+    // Delete course event
+    const handleDeleteCourse = async (eventId) => {
+    // Find the event to get the details
+    const courseEvent = courseSchedule.find((e) => e.id === eventId);
+    if (!courseEvent) {
+      console.error('Course event not found');
       return;
     }
-    
-    // For personal groups
-    const nonCourseGroups = taskGroups.filter(g => !g.isCourse);
-    if (nonCourseGroups.length <= 1) return;
-    
-    const filtered = taskGroups.filter((group) => group.id !== groupId);
-    const fallbackId = filtered.find(g => !g.isCourse)?.id ?? null;
-    setTaskGroups(filtered);
-    
-    if (fallbackId) {
-      setTasks((prev) => prev.map((task) => (task.groupId === groupId ? { ...task, groupId: fallbackId } : task)));
-    } else {
-      setTasks([]);
-    }
+
+    console.log('=== DELETE DEBUG ===');
+    console.log('Full event:', courseEvent);
+    console.log('Original day (from DB):', courseEvent.originalDay);
+    console.log('Display day:', courseEvent.day);
+    console.log('==================');
+
+    // If this event has a courseId (from backend), delete from database
+    if (courseEvent.courseId && courseEvent.originalDay) {
+      try {
+        // Use originalDay (what's in the DB) not day (display format)
+        const requestBody = {
+          day_of_week: courseEvent.originalDay,  // Use original format from DB
+        };
+        
+        console.log('Sending DELETE request with:', requestBody);
+        
+        const response = await fetch(
+          `http://localhost:5001/api/meetings/${courseEvent.courseId}`,
+          {
+            method: 'DELETE',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(requestBody),
+          }
+        );
+        
+        const data = await response.json();
+        console.log('Response:', data);
+        
+        if (!data.success) {
+          console.error('Failed to delete meeting:', data.error);
+          alert('Failed to delete meeting: ' + data.error);
+          return;
+        }
+        
+        console.log('Meeting deleted from database successfully');
+      } catch (error) {
+        console.error('Error deleting meeting:', error);
+        alert('Error deleting meeting. Please try again.');
+        return;
+      }
+  }
+
+  // Remove ONLY this specific event from local state (by id)
+  setCourseSchedule((prev) => prev.filter((event) => event.id !== eventId));
+  
+  // Check if this was the last event for this course
+  const courseName = courseEvent.course;
+  const remainingEvents = courseSchedule.filter(
+    e => e.course === courseName && e.id !== eventId
+  );
+  
+  // If no more events for this course, remove the course group
+  if (remainingEvents.length === 0) {
+    setTaskGroups(prev => prev.filter(g => !(g.name === courseName && g.isCourse)));
+  }
+  
+  closeCoursePopover();
+};
+
+
+  const handleAddGroup = async (label) => {
+  const trimmed = label.trim();
+  if (!trimmed) return;
+  
+  const personalGroupCount = taskGroups.filter(g => !g.isCourse).length;
+  const color = GROUP_COLORS[personalGroupCount % GROUP_COLORS.length];
+  const newGroup = { 
+    id: createId('grp'), 
+    name: trimmed, 
+    color, 
+    isCourse: false 
   };
+  
+  // Save to database
+  const success = await saveTaskGroupToDB(newGroup);
+  
+  if (success) {
+    setTaskGroups((prev) => [...prev, newGroup]);
+  } else {
+    alert('Failed to save calendar group');
+  }
+};
+
+const handleDeleteGroup = async (groupId) => {
+  const groupToDelete = taskGroups.find(g => g.id === groupId);
+  
+  // If deleting a course group (existing code)
+  if (groupToDelete?.isCourse) {
+    const confirmed = window.confirm(`Delete all ${groupToDelete.name} classes? This cannot be undone.`);
+    if (!confirmed) return;
+  }
+  
+  // For personal groups
+  const nonCourseGroups = taskGroups.filter(g => !g.isCourse);
+  if (nonCourseGroups.length <= 1) {
+    alert('You must have at least one personal calendar');
+    return;
+  }
+  
+  const confirmed = window.confirm(`Delete "${groupToDelete.name}" calendar? All events will be moved to another calendar.`);
+  if (!confirmed) return;
+  
+  // Delete from database
+  const success = await deleteTaskGroupFromDB(groupId);
+  
+  if (!success) {
+    alert('Failed to delete calendar group');
+    return;
+  }
+  
+  // Update local state
+  const filtered = taskGroups.filter((group) => group.id !== groupId);
+  const fallbackId = filtered.find(g => !g.isCourse)?.id ?? null;
+  setTaskGroups(filtered);
+  
+  if (fallbackId) {
+    // Move all tasks to fallback group and update in database
+    const tasksToMove = tasks.filter(t => t.groupId === groupId);
+    for (const task of tasksToMove) {
+      task.groupId = fallbackId;
+      if (task.dbId) {
+        await savePersonalEventToDB(task);
+      }
+    }
+    setTasks((prev) => prev.map((task) => 
+      task.groupId === groupId ? { ...task, groupId: fallbackId } : task
+    ));
+  }
+};
+
 
   const shiftDate = (direction) => {
     setCurrentDate((prev) => {
@@ -624,17 +765,184 @@ function App() {
   };
 
   // Update group colors (works for both courses and personal groups)
-  const handleUpdateGroupColor = (groupId, color) => {
+  const handleUpdateGroupColor = async (groupId, color) => {
+  // Update in database
+  const success = await updateTaskGroupInDB(groupId, { color });
+  
+  if (success) {
     setTaskGroups((prev) =>
       prev.map((group) => (group.id === groupId ? { ...group, color } : group))
     );
-  };
+  } else {
+    alert('Failed to update calendar color');
+  }
+};
 
   const handleImportClick = () => setShowImportDialog(true);
   const handleCloseImportDialog = () => {
     setShowImportDialog(false);
     setScheduleInput('');
     setImportMethod('quest');
+  };
+
+  // Load personal events from database
+const loadPersonalEvents = async () => {
+  try {
+    const response = await fetch('http://localhost:5001/api/personal-events');
+    const data = await response.json();
+    
+    if (data.success && data.events) {
+      // Convert database format to app format
+      const loadedTasks = data.events.map(event => ({
+        id: `task-${event.event_id}`, // Prefix to distinguish from new tasks
+        dbId: event.event_id, // Store DB ID for updates/deletes
+        title: event.title,
+        groupId: event.group_id,
+        startISO: event.start_datetime,
+        duration: event.duration,
+      }));
+      setTasks(loadedTasks);
+    }
+  } catch (error) {
+    console.error('Error loading personal events:', error);
+  }
+};
+
+  // Load task groups from database
+  const loadTaskGroups = async () => {
+    try {
+      const response = await fetch('http://localhost:5001/api/task-groups');
+      const data = await response.json();
+      
+      if (data.success && data.groups) {
+        // Separate personal groups from course groups
+        const personalGroups = data.groups.filter(g => !g.isCourse);
+        
+        // If no personal groups exist, use defaults
+        if (personalGroups.length === 0) {
+          // Save default groups to database
+          for (const group of DEFAULT_PERSONAL_GROUPS) {
+            await saveTaskGroupToDB(group);
+          }
+          setTaskGroups(DEFAULT_PERSONAL_GROUPS);
+        } else {
+          setTaskGroups(personalGroups);
+        }
+      }
+    } catch (error) {
+      console.error('Error loading task groups:', error);
+      // Fallback to default groups if error
+      setTaskGroups(DEFAULT_PERSONAL_GROUPS);
+    }
+  };
+
+  // Save task group to database
+  const saveTaskGroupToDB = async (group) => {
+    try {
+      const groupData = {
+        group_id: group.id,
+        name: group.name,
+        color: group.color,
+        is_course: group.isCourse || false,
+      };
+      
+      const response = await fetch('http://localhost:5001/api/task-groups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(groupData),
+      });
+      
+      const data = await response.json();
+      return data.success;
+    } catch (error) {
+      console.error('Error saving task group:', error);
+      return false;
+    }
+  };
+
+  // Update task group in database
+  const updateTaskGroupInDB = async (groupId, updates) => {
+    try {
+      const response = await fetch(`http://localhost:5001/api/task-groups/${groupId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      
+      const data = await response.json();
+      return data.success;
+    } catch (error) {
+      console.error('Error updating task group:', error);
+      return false;
+    }
+  };
+
+  // Delete task group from database
+  const deleteTaskGroupFromDB = async (groupId) => {
+    try {
+      const response = await fetch(`http://localhost:5001/api/task-groups/${groupId}`, {
+        method: 'DELETE',
+      });
+      
+      const data = await response.json();
+      return data.success;
+    } catch (error) {
+      console.error('Error deleting task group:', error);
+      return false;
+    }
+  };
+
+  // Save personal event to database
+  const savePersonalEventToDB = async (task) => {
+    try {
+      const eventData = {
+        title: task.title,
+        group_id: task.groupId,
+        start_datetime: task.startISO,
+        duration: task.duration,
+      };
+      
+      // If task has dbId, update; otherwise create
+      if (task.dbId) {
+        const response = await fetch(`http://localhost:5001/api/personal-events/${task.dbId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(eventData),
+        });
+        const data = await response.json();
+        return data.success;
+      } else {
+        const response = await fetch('http://localhost:5001/api/personal-events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(eventData),
+        });
+        const data = await response.json();
+        
+        if (data.success) {
+          // Return the new DB ID so we can update the task
+          return data.event_id;
+        }
+        return false;
+      }
+    } catch (error) {
+      console.error('Error saving personal event:', error);
+      return false;
+    }
+  };
+
+  // Delete personal event from database
+  const deletePersonalEventFromDB = async (dbId) => {
+    try {
+      const response = await fetch(`http://localhost:5001/api/personal-events/${dbId}`, {
+        method: 'DELETE',
+      });
+      const data = await response.json();
+      return data.success;
+    } catch (error) {
+      console.error('Error deleting personal event:', error);
+      return false;
+    }
   };
 
   const importSchedule = async (url, body, errorMsg) => {

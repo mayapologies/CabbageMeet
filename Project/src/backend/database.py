@@ -206,6 +206,39 @@ def init_db():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_meetings_course_id ON meetings(course_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_meetings_day_time ON meetings(day_of_week, start_time)')
     
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS personal_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT,
+            title TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            start_datetime TIMESTAMP NOT NULL,
+            duration INTEGER NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_user_id ON personal_events(user_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_start ON personal_events(start_datetime)')
+    
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS task_groups (
+            group_id TEXT PRIMARY KEY,
+            user_id TEXT,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL,
+            is_course INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_user_id ON personal_events(user_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_start ON personal_events(start_datetime)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_task_groups_user_id ON task_groups(user_id)')
+    
+
+
     conn.commit()
     conn.close()
 
@@ -419,6 +452,132 @@ def get_user_schedules(user_id: str) -> List[Dict[str, Any]]:
     finally:
         conn.close()
 
+def create_personal_events_table():
+    """Create table for personal events if it doesn't exist."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS personal_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT,
+                title TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                start_datetime TIMESTAMP NOT NULL,
+                duration INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_user_id ON personal_events(user_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_start ON personal_events(start_datetime)')
+        
+        conn.commit()
+        print("Personal events table created successfully")
+    except Exception as e:
+        print(f"Error creating personal events table: {e}")
+    finally:
+        conn.close()
+
+def delete_course_from_db(course_id: int) -> bool:
+    """Delete a course and all its meetings from the database.
+    
+    Args:
+        course_id: The ID of the course to delete
+        
+    Returns:
+        True if deletion was successful, False if course not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        # Check if course exists
+        cursor.execute("SELECT course_id FROM courses WHERE course_id = ?", (course_id,))
+        if not cursor.fetchone():
+            return False
+        
+        # Delete meetings
+        cursor.execute("DELETE FROM meetings WHERE course_id = ?", (course_id,))
+        
+        # Delete course
+        cursor.execute("DELETE FROM courses WHERE course_id = ?", (course_id,))
+        
+        # Update schedule's updated_at timestamp
+        cursor.execute("""
+            UPDATE schedules 
+            SET updated_at = CURRENT_TIMESTAMP 
+            WHERE schedule_id = (SELECT schedule_id FROM courses WHERE course_id = ?)
+        """, (course_id,))
+        
+        conn.commit()
+        return True
+        
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def update_course_in_db(course_id: int, updates: Dict[str, Any]) -> bool:
+    """Update course information in the database.
+    
+    Args:
+        course_id: The ID of the course to update
+        updates: Dictionary of fields to update
+        
+    Returns:
+        True if update was successful, False if course not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        # Check if course exists
+        cursor.execute("SELECT course_id FROM courses WHERE course_id = ?", (course_id,))
+        if not cursor.fetchone():
+            return False
+        
+        # Build update query dynamically based on provided fields
+        allowed_fields = ['course_code', 'course_name', 'section', 'component', 
+                         'units', 'status', 'grading_basis']
+        
+        update_fields = []
+        values = []
+        
+        for field in allowed_fields:
+            if field in updates:
+                update_fields.append(f"{field} = ?")
+                values.append(updates[field])
+        
+        if not update_fields:
+            return True  # Nothing to update
+        
+        values.append(course_id)
+        query = f"UPDATE courses SET {', '.join(update_fields)} WHERE course_id = ?"
+        
+        cursor.execute(query, values)
+        
+        # Update schedule's updated_at timestamp
+        cursor.execute("""
+            UPDATE schedules 
+            SET updated_at = CURRENT_TIMESTAMP 
+            WHERE schedule_id = (SELECT schedule_id FROM courses WHERE course_id = ?)
+        """, (course_id,))
+        
+        conn.commit()
+        return True
+        
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
 def add_component_to_meetings():
     """Add component column to meetings table if it doesn't exist."""
     conn = get_db_connection()
@@ -432,5 +591,348 @@ def add_component_to_meetings():
             print("Component column already exists")
         else:
             print(f"Error adding component column: {e}")
+    finally:
+        conn.close()
+
+
+def delete_meeting_from_db(course_id: int, day_of_week: str) -> bool:
+    """Delete a specific meeting for a course on a specific day.
+    
+    Args:
+        course_id: The ID of the course
+        day_of_week: The day to delete (e.g., 'Mon', 'Tue', etc.)
+        
+    Returns:
+        True if deletion was successful, False if meeting not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        # Check if meeting exists
+        cursor.execute(
+            "SELECT meeting_id FROM meetings WHERE course_id = ? AND day_of_week = ?",
+            (course_id, day_of_week)
+        )
+        if not cursor.fetchone():
+            return False
+        
+        # Delete the specific meeting
+        cursor.execute(
+            "DELETE FROM meetings WHERE course_id = ? AND day_of_week = ?",
+            (course_id, day_of_week)
+        )
+        
+        # Check if this course has any remaining meetings
+        cursor.execute(
+            "SELECT COUNT(*) as count FROM meetings WHERE course_id = ?",
+            (course_id,)
+        )
+        remaining = cursor.fetchone()['count']
+        
+        # If no meetings left, delete the course record too
+        if remaining == 0:
+            cursor.execute("DELETE FROM courses WHERE course_id = ?", (course_id,))
+        
+        # Update schedule's updated_at timestamp
+        cursor.execute("""
+            UPDATE schedules 
+            SET updated_at = CURRENT_TIMESTAMP 
+            WHERE schedule_id IN (
+                SELECT schedule_id FROM courses WHERE course_id = ?
+            )
+        """, (course_id,))
+        
+        conn.commit()
+        return True
+        
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+def save_personal_event(event_data: Dict[str, Any], user_id: Optional[str] = None) -> int:
+    """Save a personal event to the database.
+    
+    Args:
+        event_data: Dictionary with keys: title, group_id, start_datetime, duration
+        user_id: Optional user ID
+        
+    Returns:
+        event_id: The ID of the saved event
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute(
+            """INSERT INTO personal_events 
+               (user_id, title, group_id, start_datetime, duration)
+               VALUES (?, ?, ?, ?, ?)""",
+            (user_id, event_data['title'], event_data['group_id'],
+             event_data['start_datetime'], event_data['duration'])
+        )
+        event_id = cursor.lastrowid
+        conn.commit()
+        return event_id
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def get_personal_events(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Get all personal events, optionally filtered by user.
+    
+    Args:
+        user_id: Optional user ID to filter by
+        
+    Returns:
+        List of personal event dictionaries
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        if user_id:
+            cursor.execute(
+                "SELECT * FROM personal_events WHERE user_id = ? ORDER BY start_datetime",
+                (user_id,)
+            )
+        else:
+            cursor.execute("SELECT * FROM personal_events ORDER BY start_datetime")
+        
+        events = cursor.fetchall()
+        return [dict(event) for event in events]
+    finally:
+        conn.close()
+
+
+def update_personal_event(event_id: int, updates: Dict[str, Any]) -> bool:
+    """Update a personal event.
+    
+    Args:
+        event_id: The ID of the event to update
+        updates: Dictionary of fields to update
+        
+    Returns:
+        True if update was successful, False if event not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        # Check if event exists
+        cursor.execute("SELECT event_id FROM personal_events WHERE event_id = ?", (event_id,))
+        if not cursor.fetchone():
+            return False
+        
+        # Build update query
+        allowed_fields = ['title', 'group_id', 'start_datetime', 'duration']
+        update_fields = []
+        values = []
+        
+        for field in allowed_fields:
+            if field in updates:
+                update_fields.append(f"{field} = ?")
+                values.append(updates[field])
+        
+        if not update_fields:
+            return True
+        
+        # Add updated_at timestamp
+        update_fields.append("updated_at = CURRENT_TIMESTAMP")
+        values.append(event_id)
+        
+        query = f"UPDATE personal_events SET {', '.join(update_fields)} WHERE event_id = ?"
+        cursor.execute(query, values)
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def delete_personal_event(event_id: int) -> bool:
+    """Delete a personal event.
+    
+    Args:
+        event_id: The ID of the event to delete
+        
+    Returns:
+        True if deletion was successful, False if event not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute("SELECT event_id FROM personal_events WHERE event_id = ?", (event_id,))
+        if not cursor.fetchone():
+            return False
+        
+        cursor.execute("DELETE FROM personal_events WHERE event_id = ?", (event_id,))
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def save_task_group(group_data: Dict[str, Any], user_id: Optional[str] = None) -> bool:
+    """Save a task group to the database.
+    
+    Args:
+        group_data: Dictionary with keys: group_id, name, color, is_course
+        user_id: Optional user ID
+        
+    Returns:
+        True if saved successfully
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        # Check if group already exists
+        cursor.execute("SELECT group_id FROM task_groups WHERE group_id = ?", (group_data['group_id'],))
+        exists = cursor.fetchone()
+        
+        if exists:
+            # Update existing group
+            cursor.execute(
+                """UPDATE task_groups 
+                   SET name = ?, color = ?, is_course = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE group_id = ?""",
+                (group_data['name'], group_data['color'], 
+                 1 if group_data.get('is_course', False) else 0, group_data['group_id'])
+            )
+        else:
+            # Insert new group
+            cursor.execute(
+                """INSERT INTO task_groups 
+                   (group_id, user_id, name, color, is_course)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (group_data['group_id'], user_id, group_data['name'], 
+                 group_data['color'], 1 if group_data.get('is_course', False) else 0)
+            )
+        
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def get_task_groups(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Get all task groups, optionally filtered by user.
+    
+    Args:
+        user_id: Optional user ID to filter by
+        
+    Returns:
+        List of task group dictionaries
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        if user_id:
+            cursor.execute(
+                "SELECT * FROM task_groups WHERE user_id = ? OR user_id IS NULL ORDER BY created_at",
+                (user_id,)
+            )
+        else:
+            cursor.execute("SELECT * FROM task_groups ORDER BY created_at")
+        
+        groups = cursor.fetchall()
+        result = []
+        for group in groups:
+            result.append({
+                'id': group['group_id'],
+                'name': group['name'],
+                'color': group['color'],
+                'isCourse': bool(group['is_course'])
+            })
+        return result
+    finally:
+        conn.close()
+
+
+def update_task_group(group_id: str, updates: Dict[str, Any]) -> bool:
+    """Update a task group.
+    
+    Args:
+        group_id: The ID of the group to update
+        updates: Dictionary of fields to update (name, color)
+        
+    Returns:
+        True if update was successful, False if group not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute("SELECT group_id FROM task_groups WHERE group_id = ?", (group_id,))
+        if not cursor.fetchone():
+            return False
+        
+        update_fields = []
+        values = []
+        
+        if 'name' in updates:
+            update_fields.append("name = ?")
+            values.append(updates['name'])
+        
+        if 'color' in updates:
+            update_fields.append("color = ?")
+            values.append(updates['color'])
+        
+        if not update_fields:
+            return True
+        
+        update_fields.append("updated_at = CURRENT_TIMESTAMP")
+        values.append(group_id)
+        
+        query = f"UPDATE task_groups SET {', '.join(update_fields)} WHERE group_id = ?"
+        cursor.execute(query, values)
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def delete_task_group(group_id: str) -> bool:
+    """Delete a task group.
+    
+    Args:
+        group_id: The ID of the group to delete
+        
+    Returns:
+        True if deletion was successful, False if group not found
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute("SELECT group_id FROM task_groups WHERE group_id = ?", (group_id,))
+        if not cursor.fetchone():
+            return False
+        
+        cursor.execute("DELETE FROM task_groups WHERE group_id = ?", (group_id,))
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        raise e
     finally:
         conn.close()

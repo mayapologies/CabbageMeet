@@ -6,7 +6,10 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 
 from schedule_parser import parse_quest_schedule, parse_icalendar, ScheduleParseError
-from database import init_db, save_schedule_to_db, get_schedule_from_db, get_user_schedules
+from database import (
+    init_db, save_schedule_to_db, get_schedule_from_db, 
+    get_user_schedules
+)
 
 def create_app() -> Flask:
     """Create and configure the Flask application."""
@@ -143,6 +146,205 @@ def create_app() -> Flask:
             return jsonify({"success": True, "schedule": schedules[0]}), 200
         except Exception as e:
             return _handle_import_error(e, "schedule retrieval")
+
+    @app.route("/api/courses/<int:course_id>", methods=["DELETE"])
+    def delete_course(course_id):
+        """Delete a course and its meetings."""
+        try:
+            from database import delete_course_from_db
+            success = delete_course_from_db(course_id)
+            
+            if success:
+                return jsonify({"success": True, "message": "Course deleted successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Course not found"}), 404
+                
+        except Exception as e:
+            return _handle_import_error(e, "course deletion")
+
+    @app.route("/api/courses/<int:course_id>", methods=["PUT"])
+    def update_course(course_id):
+        """Update course information."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            from database import update_course_in_db
+            success = update_course_in_db(course_id, data)
+            
+            if success:
+                return jsonify({"success": True, "message": "Course updated successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Course not found"}), 404
+                
+        except Exception as e:
+            return _handle_import_error(e, "course update")
+        
+    @app.route("/api/meetings/<int:course_id>", methods=["DELETE"])
+    def delete_meeting(course_id):
+        """Delete a specific meeting by day."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            day_of_week = data.get('day_of_week')
+            if not day_of_week:
+                return jsonify({"success": False, "error": "day_of_week is required"}), 400
+            
+            from database import delete_meeting_from_db
+            success = delete_meeting_from_db(course_id, day_of_week)
+            
+            if success:
+                return jsonify({"success": True, "message": "Meeting deleted successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Meeting not found"}), 404
+                
+        except Exception as e:
+            return _handle_import_error(e, "meeting deletion")
+
+    @app.route("/api/personal-events", methods=["GET"])
+    def get_personal_events_route():
+        """Get all personal events."""
+        try:
+            user_id = request.args.get("userId")
+            from database import get_personal_events
+            events = get_personal_events(user_id)
+            
+            return jsonify({"success": True, "events": events}), 200
+        except Exception as e:
+            return _handle_import_error(e, "personal events retrieval")
+
+
+    @app.route("/api/personal-events", methods=["POST"])
+    def create_personal_event():
+        """Create a new personal event."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            required_fields = ['title', 'group_id', 'start_datetime', 'duration']
+            for field in required_fields:
+                if field not in data:
+                    return jsonify({"success": False, "error": f"Missing required field: {field}"}), 400
+            
+            from database import save_personal_event
+            event_id = save_personal_event(data, data.get('userId'))
+            
+            return jsonify({
+                "success": True,
+                "message": "Event created successfully",
+                "event_id": event_id
+            }), 201
+        except Exception as e:
+            return _handle_import_error(e, "personal event creation")
+
+
+    @app.route("/api/personal-events/<int:event_id>", methods=["PUT"])
+    def update_personal_event_route(event_id):
+        """Update a personal event."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            from database import update_personal_event
+            success = update_personal_event(event_id, data)
+            
+            if success:
+                return jsonify({"success": True, "message": "Event updated successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Event not found"}), 404
+        except Exception as e:
+            return _handle_import_error(e, "personal event update")
+
+
+    @app.route("/api/personal-events/<int:event_id>", methods=["DELETE"])
+    def delete_personal_event_route(event_id):
+        """Delete a personal event."""
+        try:
+            from database import delete_personal_event
+            success = delete_personal_event(event_id)
+            
+            if success:
+                return jsonify({"success": True, "message": "Event deleted successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Event not found"}), 404
+        except Exception as e:
+            return _handle_import_error(e, "personal event deletion")
+
+    @app.route("/api/task-groups", methods=["GET"])
+    def get_task_groups_route():
+        """Get all task groups."""
+        try:
+            user_id = request.args.get("userId")
+            from database import get_task_groups
+            groups = get_task_groups(user_id)
+            
+            return jsonify({"success": True, "groups": groups}), 200
+        except Exception as e:
+            return _handle_import_error(e, "task groups retrieval")
+
+
+    @app.route("/api/task-groups", methods=["POST"])
+    def create_task_group():
+        """Create a new task group."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            required_fields = ['group_id', 'name', 'color']
+            for field in required_fields:
+                if field not in data:
+                    return jsonify({"success": False, "error": f"Missing required field: {field}"}), 400
+            
+            from database import save_task_group
+            success = save_task_group(data, data.get('userId'))
+            
+            return jsonify({
+                "success": True,
+                "message": "Task group created successfully"
+            }), 201
+        except Exception as e:
+            return _handle_import_error(e, "task group creation")
+
+
+    @app.route("/api/task-groups/<group_id>", methods=["PUT"])
+    def update_task_group_route(group_id):
+        """Update a task group."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+            
+            from database import update_task_group
+            success = update_task_group(group_id, data)
+            
+            if success:
+                return jsonify({"success": True, "message": "Task group updated successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Task group not found"}), 404
+        except Exception as e:
+            return _handle_import_error(e, "task group update")
+
+
+    @app.route("/api/task-groups/<group_id>", methods=["DELETE"])
+    def delete_task_group_route(group_id):
+        """Delete a task group."""
+        try:
+            from database import delete_task_group
+            success = delete_task_group(group_id)
+            
+            if success:
+                return jsonify({"success": True, "message": "Task group deleted successfully"}), 200
+            else:
+                return jsonify({"success": False, "error": "Task group not found"}), 404
+        except Exception as e:
+            return _handle_import_error(e, "task group deletion")
+
 
     return app
 
