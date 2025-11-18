@@ -5,10 +5,23 @@ import os
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
+
 from schedule_parser import parse_quest_schedule, parse_icalendar, ScheduleParseError
 from database import (
     init_db, save_schedule_to_db, get_schedule_from_db, 
     get_user_schedules
+)
+
+from src.backend.database import (
+    init_db,
+    save_schedule_to_db,
+    get_schedule_from_db,
+    get_user_schedules
+)
+from src.backend.schedule_parser import (
+    parse_quest_schedule,
+    parse_icalendar,
+    ScheduleParseError
 )
 
 def create_app() -> Flask:
