@@ -108,13 +108,14 @@ def parse_course(text: str) -> Course:
     lines = text.split('\n')
     
     # Parse course code and name (first line)
-    header_match = re.search(r'([A-Z]+\s+\d+)\s+-\s+(.+)', lines[0])
+    header_match = re.search(r'([A-Z]+\s+\d+[A-Z]*)\s+-\s+(.+)', lines[0])
     if header_match:
         course.course_code = header_match.group(1)
         course.course_name = header_match.group(2)
     
     # Find Status/Units/Grading section
     for i, line in enumerate(lines):
+        # Tab-separated format
         if line.strip() == "Status\tUnits\tGrading\tDeadlines":
             if i + 1 < len(lines):
                 course.status = lines[i + 1].strip()
@@ -126,13 +127,34 @@ def parse_course(text: str) -> Course:
             if i + 3 < len(lines):
                 course.grading_basis = lines[i + 3].strip()
             break
+        # Newline-separated format (Status, Units, Grading, Deadlines on separate lines)
+        if line.strip() == "Status" and i + 7 < len(lines):
+            if (lines[i + 1].strip() == "Units" and
+                lines[i + 2].strip() == "Grading" and
+                lines[i + 3].strip() == "Deadlines"):
+                # Values are on lines i+4, i+5, i+6, i+7
+                course.status = lines[i + 4].strip()
+                try:
+                    course.units = float(lines[i + 5].strip())
+                except:
+                    pass
+                course.grading_basis = lines[i + 6].strip()
+                break
     
     # Find the class table
     table_start = -1
     for i, line in enumerate(lines):
+        # Support both tab-separated and newline-separated headers
         if line.strip() == "Class Nbr\tSection\tComponent\tDays & Times\tRoom\tInstructor\tStart/End Date":
             table_start = i + 1
             break
+        # Check for newline-separated format (Class Nbr on its own line followed by Section, etc.)
+        if line.strip() == "Class Nbr" and i + 6 < len(lines):
+            if (lines[i + 1].strip() == "Section" and
+                lines[i + 2].strip() == "Component" and
+                lines[i + 3].strip() == "Days & Times"):
+                table_start = i + 7  # Skip the 7 header lines
+                break
     
     if table_start == -1:
         return course
@@ -250,7 +272,8 @@ def parse_meeting_line(days_and_times: str, room: str, instructor: str, dates: s
         return None
     
     # Parse regular time format
-    time_match = re.match(r'([MTWF]+|T|Th)\s+(\d{1,2}:\d{2}[AP]M)\s+-\s+(\d{1,2}:\d{2}[AP]M)', days_and_times)
+    # Handle day combinations including Th (Thursday): TTh, MWTh, etc.
+    time_match = re.match(r'([MTWFh]+)\s+(\d{1,2}:\d{2}[AP]M)\s+-\s+(\d{1,2}:\d{2}[AP]M)', days_and_times)
     if not time_match:
         return None
     
@@ -302,7 +325,8 @@ def parse_quest_schedule(text: str) -> Schedule:
     
     # Split by courses
     # Each course starts with "COURSE_CODE - Course Name"
-    course_pattern = r'([A-Z]+\s+\d+)\s+-\s+([^\n]+)\n'
+    # Course codes can have letters after numbers (e.g., ENGL 100B, ENGL 101C)
+    course_pattern = r'([A-Z]+\s+\d+[A-Z]*)\s+-\s+([^\n]+)\n'
     
     # Find all course start positions
     course_starts = []
