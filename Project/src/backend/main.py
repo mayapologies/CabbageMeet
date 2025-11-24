@@ -357,6 +357,42 @@ def create_app() -> Flask:
                 return jsonify({"success": False, "error": "Task group not found"}), 404
         except Exception as e:
             return _handle_import_error(e, "task group deletion")
+        
+
+    # PBI-13 (Common free time identificaiton algorithm)
+    @app.route("/api/schedules/compare", methods=["POST"])
+    def compare_schedules():
+        """Compare multiple schedules and find common free time."""
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request"}), 400
+            
+            schedule_ids = data.get("scheduleIds", [])
+            if not schedule_ids or len(schedule_ids) < 2:
+                return jsonify({
+                    "success": False,
+                    "error": "At least 2 schedules are required"
+                }), 400
+            
+            # Optional configuration
+            options = {
+                'min_duration': data.get('minDuration', 30),
+                'start_hour': data.get('startHour', 8),
+                'end_hour': data.get('endHour', 22)
+            }
+            
+            from free_time_algorithm import get_free_time_for_schedule_ids
+            free_time = get_free_time_for_schedule_ids(schedule_ids, options)
+            
+            return jsonify({
+                "success": True,
+                "free_time": free_time,
+                "schedule_count": len(schedule_ids)
+            }), 200
+            
+        except Exception as e:
+            return _handle_import_error(e, "schedule comparison")
 
 
     return app
