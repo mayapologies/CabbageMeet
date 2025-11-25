@@ -150,6 +150,8 @@ const buildStartDate = (dateISO, timeString) => {
 
 function App() {
   const [view, setView] = useState('week');
+  const [masterCalendarName, setMasterCalendarName] = useState("My Calendar ");
+  const [isMasterCollapsed, setIsMasterCollapsed] = useState(false);
   const [currentDate, setCurrentDate] = useState(() => new Date());
   
   // Initialize with personal groups only (courses will be added from imported schedule)
@@ -165,7 +167,30 @@ function App() {
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [scheduleInput, setScheduleInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [importCalendarName, setImportCalendarName] = useState('');
   const [importMethod, setImportMethod] = useState('quest');
+
+
+  // Visibility state for calendars
+  const [calendarVisibility, setCalendarVisibility] = useState({});
+
+  // Auto-enable visibility when calendars load
+  useEffect(() => {
+    const visibility = {};
+    taskGroups.forEach(group => {
+      visibility[group.id] = true;
+    });
+    setCalendarVisibility(visibility);
+  }, [taskGroups]);
+
+  // Toggle function
+  const toggleCalendarVisibility = (groupId) => {
+    setCalendarVisibility(prev => ({
+      ...prev,
+      [groupId]: !prev[groupId]
+    }));
+  };
+
 
  // Fetch latest schedule and personal events on mount
   useEffect(() => {
@@ -304,32 +329,38 @@ function App() {
 
   // Combine course schedule and personal tasks into calendar events
   const calendarEvents = useMemo(() => {
-    // Get the current week's date range
     const weekStart = getWeekStart(currentDate);
     const weekEnd = new Date(weekStart);
     weekEnd.setDate(weekEnd.getDate() + 6);
     
-    // Personal task events
-    const taskEvents = tasks.map((task) => {
-      const start = new Date(task.startISO);
-      const end = new Date(start.getTime() + task.duration * 60000);
-      const group = taskGroups.find((g) => g.id === task.groupId);
-      return {
-        course: task.title,
-        type: group?.name ?? 'Task',
-        day: JS_DAY_TO_KEY[start.getDay()],
-        start: toTimeString(start),
-        end: toTimeString(end),
-        color: group?.color ?? '#CBD5F5',
-        metadata: { taskId: task.id, eventType: 'task' },
-      };
-    });
-    
+    // Personal tasks — only if calendar is visible
+    const taskEvents = tasks
+      .filter(task => calendarVisibility[task.groupId] !== false)
+      .map(task => {
+        const start = new Date(task.startISO);
+        const end = new Date(start.getTime() + task.duration * 60000);
+        const group = taskGroups.find(g => g.id === task.groupId);
+        return {
+          course: task.title,
+          type: group?.name ?? 'Task',
+          day: JS_DAY_TO_KEY[start.getDay()],
+          start: toTimeString(start),
+          end: toTimeString(end),
+          color: group?.color ?? '#CBD5F5',
+          metadata: { taskId: task.id, eventType: 'task' },
+        };
+      });
+
     // Course events with color coding from their groups
     // Filter by date range - only show events that overlap with current week
+    // Course events — only if their calendar is visible
+
     const courseEvents = courseSchedule
-      .filter((event) => {
-        // If event has no dates, show it always
+      .filter(event => {
+        const courseGroup = taskGroups.find(g => g.name === event.course && g.isCourse);
+        if (!courseGroup) return false;
+        if (calendarVisibility[courseGroup.id] === false) return false;
+
         if (!event.startDate || !event.endDate) return true;
         
         const eventStart = new Date(event.startDate);
@@ -338,7 +369,7 @@ function App() {
         // Check if event date range overlaps with current week
         return eventStart <= weekEnd && eventEnd >= weekStart;
       })
-      .map((event) => {
+      .map(event => {
         const courseGroup = taskGroups.find(g => g.name === event.course && g.isCourse);
         return {
           ...event,
@@ -348,20 +379,22 @@ function App() {
       });
     
     return [...courseEvents, ...taskEvents];
-  }, [tasks, taskGroups, courseSchedule, currentDate]);
+  }, [tasks, taskGroups, courseSchedule, currentDate, calendarVisibility]); // ADDED dependency
 
   // Calculate group counts
   const groupsWithCounts = useMemo(() => {
-    return taskGroups.map(group => {
-      let count = 0;
-      if (group.isCourse) {
-        count = courseSchedule.filter(e => e.course === group.name).length;
-      } else {
-        count = tasks.filter(t => t.groupId === group.id).length;
-      }
-      return { ...group, count };
-    });
-  }, [taskGroups, courseSchedule, tasks]);
+  return taskGroups.map(group => {
+    const count = group.isCourse
+      ? courseSchedule.filter(e => e.course === group.name).length
+      : tasks.filter(t => t.groupId === group.id).length;
+
+    return {
+      ...group,
+      count,
+      visible: calendarVisibility[group.id] !== false,  // Critical!
+    };
+  });
+}, [taskGroups, tasks, courseSchedule, calendarVisibility]);
 
   const emptyForm = useMemo(() => {
     const startOfDay = new Date(currentDate);
@@ -778,12 +811,12 @@ const handleDeleteGroup = async (groupId) => {
   }
 };
 
-  const handleImportClick = () => setShowImportDialog(true);
-  const handleCloseImportDialog = () => {
-    setShowImportDialog(false);
-    setScheduleInput('');
-    setImportMethod('quest');
-  };
+ const handleCloseImportDialog = () => {
+  setShowImportDialog(false);
+  setScheduleInput('');
+  setImportCalendarName('');  // ← NEW: reset name
+  setImportMethod('quest');
+};
 
   // Load personal events from database
 const loadPersonalEvents = async () => {
@@ -946,36 +979,49 @@ const loadPersonalEvents = async () => {
   };
 
   const importSchedule = async (url, body, errorMsg) => {
-    setIsLoading(true);
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (data.success) {
-        alert(`Schedule imported successfully! Found ${data.coursesCount} courses.`);
-        // Fetch the newly imported schedule
-        if (data.scheduleId) {
-          const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
-          const scheduleData = await scheduleResponse.json();
-          if (scheduleData.success) {
-            processImportedSchedule(scheduleData.schedule);
-            setImportedScheduleId(data.scheduleId);
-          }
+  setIsLoading(true);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+
+    if (data.success) {
+      // Use the name typed in the modal
+      const finalName = importCalendarName.trim() || `My Calendar ${new Date().getFullYear()}`;
+      setMasterCalendarName(finalName);
+
+      alert(`Schedule imported successfully!\n\n"${finalName}"\nFound ${data.coursesCount} courses.`);
+
+      // Load the new schedule
+      if (data.scheduleId) {
+        const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
+        const scheduleData = await scheduleResponse.json();
+        if (scheduleData.success) {
+          processImportedSchedule(scheduleData.schedule);
+          setImportedScheduleId(data.scheduleId);
         }
-        handleCloseImportDialog();
-      } else {
-        alert(`Error: ${data.error}\n${data.details || ''}`);
       }
-    } catch (error) {
-      console.error('Error importing schedule:', error);
-      alert(errorMsg);
-    } finally {
-      setIsLoading(false);
+      handleCloseImportDialog();
+    } else {
+      alert(`Error: ${data.error}\n${data.details || ''}`);
     }
-  };
+  } catch (error) {
+    console.error('Error importing schedule:', error);
+    alert(errorMsg);
+  } finally {
+    setIsLoading(false);
+  }
+};
+
+const handleImportClick = () => {
+  setShowImportDialog(true);
+  setImportCalendarName(`Fall ${new Date().getFullYear()}`); // Smart default
+  setScheduleInput('');
+  setImportMethod('quest');
+};
 
   const handleIcalFileChange = async (event) => {
     const file = event.target.files[0];
@@ -1022,8 +1068,8 @@ const loadPersonalEvents = async () => {
               </button>
             ))}
           </div>
-          <button className="cm-btn primary" type="button" onClick={handleImportClick}>
-            Import Schedule
+          <button className="cm-btn primary" onClick={handleImportClick}>
+            Import Calendar
           </button>
         </div>
       </header>
@@ -1032,18 +1078,52 @@ const loadPersonalEvents = async () => {
         <div className="cm-layout">
           <aside className="cm-sidebar">
             <MiniMonthPicker
-              currentDate={currentDate}
-              onNavigateMonth={handleMiniMonthNavigate}
-              onSelectDate={handleMiniSelect}
-            />
-            <TaskSidebar
-              groups={groupsWithCounts}
-              tasks={tasks}
-              onAddGroup={handleAddGroup}
-              onDeleteGroup={handleDeleteGroup}
-              onUpdateGroupColor={handleUpdateGroupColor}
-            />
-          </aside>
+    currentDate={currentDate}
+    onNavigateMonth={handleMiniMonthNavigate}
+    onSelectDate={handleMiniSelect}
+  />
+
+  {/* MAIN NAMABLE + COLLAPSIBLE CALENDAR */}
+  <div className="master-calendar-wrapper">
+    <div
+      className="master-calendar-header"
+      onClick={() => setIsMasterCollapsed(prev => !prev)}
+    >
+     <span className="master-arrow">
+      {isMasterCollapsed ? '▶' : '▼'}
+     </span>
+      <span className="master-calendar-name">
+        {masterCalendarName}
+      </span>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          const newName = prompt("Calendar name:", masterCalendarName);
+          if (newName?.trim()) setMasterCalendarName(newName.trim());
+        }}
+        className="rename-btn"
+        title="Rename main calendar"
+      >
+        Edit
+      </button>
+    </div>
+
+    {!isMasterCollapsed && (
+      <div className="master-calendar-body">
+        <TaskSidebar
+  groups={groupsWithCounts}
+  tasks={tasks}
+  courseSchedule={courseSchedule}
+  onAddGroup={handleAddGroup}
+  onDeleteGroup={handleDeleteGroup}
+  onUpdateGroupColor={handleUpdateGroupColor}
+  onToggleVisibility={toggleCalendarVisibility}
+/>
+      </div>
+    )}
+  </div>
+</aside>
+
           <section className="cm-main-panel">
             {renderCalendar()}
           </section>
@@ -1071,93 +1151,96 @@ const loadPersonalEvents = async () => {
         onClose={closeCoursePopover}
       />
       
-      {/* Import dialog */}
       {showImportDialog && (
-        <div className="modal-overlay" onClick={handleCloseImportDialog}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Import Schedule</h2>
-              <button
-                className="close-button"
-                type="button"
-                onClick={handleCloseImportDialog}
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </div>
+  <div className="modal-overlay" onClick={handleCloseImportDialog}>
+    <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-header">
+        <h2>Import Schedule</h2>
+        <button className="close-button" onClick={handleCloseImportDialog}>×</button>
+      </div>
 
-            <div className="modal-body">
-              <div className="import-method-tabs">
-                <button
-                  className={`method-tab ${importMethod === 'quest' ? 'active' : ''}`}
-                  type="button"
-                  onClick={() => setImportMethod('quest')}
-                  disabled={isLoading}
-                >
-                  Quest Paste
-                </button>
-                <button
-                  className={`method-tab ${importMethod === 'icalendar' ? 'active' : ''}`}
-                  type="button"
-                  onClick={() => setImportMethod('icalendar')}
-                  disabled={isLoading}
-                >
-                  iCalendar File
-                </button>
-              </div>
+      {/* NEW: Calendar Name Input */}
+      <div className="calendar-name-input">
+        <label>Calendar Name</label>
+        <input
+          type="text"
+          placeholder="e.g. Fall 2025, Winter 2026, My Co-op Term..."
+          value={importCalendarName}
+          onChange={(e) => setImportCalendarName(e.target.value)}
+          autoFocus
+        />
+      </div>
 
-              {importMethod === 'quest' ? (
-                <>
-                  <p className="instructions">Paste your schedule information from Quest below:</p>
-                  <textarea
-                    className="schedule-input"
-                    value={scheduleInput}
-                    onChange={(e) => setScheduleInput(e.target.value)}
-                    placeholder="Paste your schedule here..."
-                    rows={10}
-                    disabled={isLoading}
-                  />
-                </>
-              ) : (
-                <>
-                  <p className="instructions">Upload an iCalendar (.ics) file:</p>
-                  <div className="file-upload-area">
-                    <input
-                      type="file"
-                      id="ical-file-input"
-                      accept=".ics"
-                      onChange={handleIcalFileChange}
-                      disabled={isLoading}
-                      style={{ display: 'none' }}
-                    />
-                    <label htmlFor="ical-file-input" className="file-upload-button">
-                      {isLoading ? 'Importing...' : 'Choose iCalendar File'}
-                    </label>
-                    <p className="file-hint">Select a .ics file from your calendar application</p>
-                  </div>
-                </>
-              )}
-            </div>
+      <div className="import-method-tabs">
+        <button
+          className={`method-tab ${importMethod === 'quest' ? 'active' : ''}`}
+          onClick={() => setImportMethod('quest')}
+          disabled={isLoading}
+        >
+          Quest Paste
+        </button>
+        <button
+          className={`method-tab ${importMethod === 'icalendar' ? 'active' : ''}`}
+          onClick={() => setImportMethod('icalendar')}
+          disabled={isLoading}
+        >
+          iCalendar File
+        </button>
+      </div>
 
-            <div className="modal-footer">
-              <button className="cancel-button" type="button" onClick={handleCloseImportDialog}>
-                Cancel
-              </button>
-              {importMethod === 'quest' && (
-                <button
-                  className="submit-button"
-                  type="button"
-                  onClick={handleQuestSubmit}
-                  disabled={!scheduleInput.trim() || isLoading}
-                >
-                  {isLoading ? 'Importing...' : 'Import'}
-                </button>
-              )}
+      <div className="modal-body">
+        {importMethod === 'quest' ? (
+          <>
+            <p className="instructions">Paste your schedule information from Quest below:</p>
+            <textarea
+              className="schedule-input"
+              value={scheduleInput}
+              onChange={(e) => setScheduleInput(e.target.value)}
+              placeholder="Paste your schedule here..."
+              rows={10}
+              disabled={isLoading}
+            />
+          </>
+        ) : (
+          <>
+            <p className="instructions">Upload an iCalendar (.ics) file:</p>
+            <div className="file-upload-area">
+              <input
+                type="file"
+                id="ical-file-input"
+                accept=".ics"
+                onChange={handleIcalFileChange}
+                disabled={isLoading}
+                style={{ display: 'none' }}
+              />
+              <label htmlFor="ical-file-input" className="file-upload-button">
+                {isLoading ? 'Importing...' : 'Choose iCalendar File'}
+              </label>
+              <p className="file-hint">Select a .ics file from your calendar application</p>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </div>
+
+      <div className="modal-footer">
+        <button className="cancel-button" onClick={handleCloseImportDialog} disabled={isLoading}>
+          Cancel
+        </button>
+        <button
+          className="submit-button"
+          onClick={importMethod === 'quest' ? handleQuestSubmit : handleIcalFileChange}
+          disabled={
+            isLoading ||
+            (importMethod === 'quest' && !scheduleInput.trim()) ||
+            !importCalendarName.trim()
+          }
+        >
+          {isLoading ? 'Importing...' : 'Import Schedule'}
+        </button>
+      </div>
+    </div>
+  </div>
+)}
     </div>
   );
 }

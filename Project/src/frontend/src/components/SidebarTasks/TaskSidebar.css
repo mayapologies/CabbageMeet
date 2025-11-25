@@ -154,3 +154,56 @@
   cursor: not-allowed;
 }
 
+.group-actions {
+  display: flex !important;        /* overrides inline-flex → forces layout */
+  align-items: center;
+  gap: 10px;                       /* gives breathing room */
+  margin-left: auto;               /* pushes everything to the right */
+}
+
+.group-visibility {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #2f8f4e;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.group-visibility:hover {
+  background: rgba(47, 143, 78, 0.12);
+}
+
+.visibility-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.visibility-toggle:hover {
+  background: rgba(0,0,0,0.08);
+  transform: scale(1.1);
+}
+
+.visibility-toggle svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+/* Subtle change when hidden */
+.group-item[style*="opacity: 0.55"] .visibility-toggle svg {
+  opacity: 0.6;
+}
+
+
