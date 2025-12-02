@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import React, { useMemo, useState, useEffect } from 'react';
 import WeeklyCalendar from './components/WeeklyCalendar/WeeklyCalendar';
 import DayCalendar from './components/WeeklyCalendar/DayCalendar';
@@ -153,6 +154,8 @@ function App() {
   const [masterCalendarName, setMasterCalendarName] = useState("My Calendar ");
   const [isMasterCollapsed, setIsMasterCollapsed] = useState(false);
   const [currentDate, setCurrentDate] = useState(() => new Date());
+  const [schedules, setSchedules] = useState([]);
+  const [expandedScheduleIds, setExpandedScheduleIds] = useState(new Set());  
   
   // Initialize with personal groups only (courses will be added from imported schedule)
   const [taskGroups, setTaskGroups] = useState(DEFAULT_PERSONAL_GROUPS);
@@ -193,68 +196,119 @@ function App() {
 
 
  // Fetch latest schedule and personal events on mount
-  useEffect(() => {
-    loadTaskGroups();
-    fetchLatestSchedule();
-    loadPersonalEvents();
+
+ useEffect(() => {
+  loadTaskGroups();
+  fetchAllSchedules(); 
+  loadPersonalEvents();
 }, []);
 
   // Fetch the latest imported schedule from backend
-  const fetchLatestSchedule = async () => {
+  const fetchAllSchedules = async () => {
     try {
-      const response = await fetch('http://localhost:5001/api/schedules/latest');
+      const response = await fetch('http://localhost:5001/api/schedules/all');
       const data = await response.json();
       
-      if (data.success && data.schedule) {
-        processImportedSchedule(data.schedule);
-        setImportedScheduleId(data.schedule.schedule_id);
+      if (data.success && data.schedules) {
+        setSchedules(data.schedules);
+        
+        for (const schedule of data.schedules) {
+          const detailResponse = await fetch(`http://localhost:5001/api/schedules/${schedule.schedule_id}`);
+          const detailData = await detailResponse.json();
+          
+          if (detailData.success) {
+            await processImportedSchedule(detailData.schedule, false);
+          }
+        }
       }
     } catch (error) {
-      console.log('No existing schedule found or error fetching:', error);
+      console.log('No existing schedules found:', error);
+    }
+  };
+
+  const toggleScheduleExpanded = (scheduleId) => {
+    setExpandedScheduleIds(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(scheduleId)) {
+        newSet.delete(scheduleId);
+      } else {
+        newSet.add(scheduleId);
+      }
+      return newSet;
+    });
+  };
+  
+  const deleteEntireSchedule = async (scheduleId) => {
+    const schedule = schedules.find(s => s.schedule_id === scheduleId);
+    const confirmed = window.confirm(
+      `Delete "${schedule.term || 'Schedule'}"? All courses will be removed from your calendar.`
+    );
+    if (!confirmed) return;
+  
+    try {
+      const response = await fetch(`http://localhost:5001/api/schedules/${scheduleId}`, {
+        method: 'DELETE',
+      });
+      const data = await response.json();
+  
+      if (data.success) {
+        setSchedules(prev => prev.filter(s => s.schedule_id !== scheduleId));
+        setTaskGroups(prev => prev.filter(g => g.scheduleId !== scheduleId));
+        setCourseSchedule(prev => prev.filter(e => e.scheduleId !== scheduleId));
+        alert('Schedule deleted successfully');
+      }
+    } catch (error) {
+      alert('Failed to delete schedule');
     }
   };
 
   // Process imported schedule and create course groups
- const processImportedSchedule = async (schedule) => {
+ // Replace your existing processImportedSchedule function with this enhanced version
+
+const processImportedSchedule = async (schedule, replaceExisting = true) => {
   const courses = schedule.courses || [];
   const courseEvents = [];
   const courseGroupsMap = new Map();
 
-  // Extract unique courses and assign colors
-  courses.forEach((course, index) => {
-    const courseCode = course.course_code;
+  // If replacing, clear existing course groups and events
+  if (replaceExisting) {
+    setTaskGroups(prev => prev.filter(g => !g.isCourse));
+    setCourseSchedule([]);
+  }
 
-    // Create course group if it doesn't exist
-    if (!courseGroupsMap.has(courseCode)) {
-      const color = GROUP_COLORS[courseGroupsMap.size % GROUP_COLORS.length];
-      courseGroupsMap.set(courseCode, {
-        id: `course-grp-${courseCode.replace(/\s+/g, '-')}`,
-        name: courseCode,
+  // Create a friendly schedule prefix for group names
+  const schedulePrefix = schedule.term || `Schedule ${schedule.schedule_id}`;
+
+  courses.forEach((course) => {
+    const courseCode = course.course_code;
+    // Add schedule term to course name to distinguish between multiple schedules
+    const groupName = replaceExisting ? courseCode : `${courseCode} (${schedulePrefix})`;
+
+    if (!courseGroupsMap.has(groupName)) {
+      const existingCourseGroups = taskGroups.filter(g => g.isCourse);
+      const colorIndex = (existingCourseGroups.length + courseGroupsMap.size) % GROUP_COLORS.length;
+      const color = GROUP_COLORS[colorIndex];
+      
+      courseGroupsMap.set(groupName, {
+        id: `course-grp-${schedule.schedule_id}-${courseCode.replace(/\s+/g, '-')}`,
+        name: groupName,
         color: color,
         isCourse: true,
+        scheduleId: schedule.schedule_id,
+        scheduleTerm: schedule.term,
       });
     }
 
-    // Convert meetings to calendar events
     course.meetings.forEach(meeting => {
-      if (!meeting.days || meeting.days.length === 0) {
-        console.warn('Meeting has no days:', meeting);
-        return;
-      }
-
-      // Skip meetings with TBA days or null times (online courses)
-      if (meeting.days.includes('TBA') || !meeting.start_time || !meeting.end_time) {
-        console.log('Skipping TBA/online meeting:', meeting);
+      if (!meeting.days || meeting.days.length === 0 || 
+          meeting.days.includes('TBA') || 
+          !meeting.start_time || !meeting.end_time) {
         return;
       }
 
       meeting.days.forEach(day => {
         const mappedDay = mapDay(day);
-
-        if (!mappedDay || mappedDay === 'TBA') {
-          console.warn(`Skipping unknown day: "${day}"`);
-          return;
-        }
+        if (!mappedDay || mappedDay === 'TBA') return;
 
         const startTime = convertTo24Hour(meeting.start_time);
         const endTime = convertTo24Hour(meeting.end_time);
@@ -262,22 +316,23 @@ function App() {
         courseEvents.push({
           id: createId('course-event'),
           courseId: course.course_id,
-          course: courseCode,
+          course: groupName,
+          originalCourse: courseCode,
           type: meeting.component || course.component || 'LEC',
-          day: mappedDay,       // Display day (Mon, Tue, Wed)
-          originalDay: day,     // Original DB day (M, T, W, Th)
+          day: mappedDay,
+          originalDay: day,
           start: startTime,
           end: endTime,
           location: meeting.location || '',
           instructor: meeting.instructor || '',
           startDate: meeting.start_date,
           endDate: meeting.end_date,
+          scheduleId: schedule.schedule_id,
         });
       });
     });
   });
 
-  // Update state with course groups and events
   const newCourseGroups = Array.from(courseGroupsMap.values());
 
   // Save course groups to database
@@ -285,12 +340,63 @@ function App() {
     await saveTaskGroupToDB(group);
   }
 
+  // Update task groups
   setTaskGroups(prev => {
-    const personalGroups = prev.filter(g => !g.isCourse);
-    return [...newCourseGroups, ...personalGroups];
+    if (replaceExisting) {
+      const personalGroups = prev.filter(g => !g.isCourse);
+      return [...newCourseGroups, ...personalGroups];
+    } else {
+      // Add new groups without removing existing course groups
+      const existingIds = new Set(prev.map(g => g.id));
+      const uniqueNew = newCourseGroups.filter(g => !existingIds.has(g.id));
+      return [...prev, ...uniqueNew];
+    }
   });
 
-  setCourseSchedule(courseEvents);
+  // Update course schedule
+  setCourseSchedule(prev => 
+    replaceExisting ? courseEvents : [...prev, ...courseEvents]
+  );
+};
+
+// Also update your importSchedule function to not replace existing schedules:
+const importSchedule = async (url, body, errorMsg) => {
+  setIsLoading(true);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+
+    if (data.success) {
+      const finalName = importCalendarName.trim() || `My Calendar ${new Date().getFullYear()}`;
+      
+      alert(`Schedule imported successfully!\n\n"${finalName}"\nFound ${data.coursesCount} courses.`);
+
+      if (data.scheduleId) {
+        const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
+        const scheduleData = await scheduleResponse.json();
+        
+        if (scheduleData.success) {
+          // Add to schedules list
+          setSchedules(prev => [...prev, scheduleData.schedule]);
+          
+          // Process without replacing existing schedules (false = don't replace)
+          await processImportedSchedule(scheduleData.schedule, false);
+        }
+      }
+      handleCloseImportDialog();
+    } else {
+      alert(`Error: ${data.error}\n${data.details || ''}`);
+    }
+  } catch (error) {
+    console.error('Error importing schedule:', error);
+    alert(errorMsg);
+  } finally {
+    setIsLoading(false);
+  }
 };
 
 
@@ -978,43 +1084,6 @@ const loadPersonalEvents = async () => {
     }
   };
 
-  const importSchedule = async (url, body, errorMsg) => {
-  setIsLoading(true);
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      // Use the name typed in the modal
-      const finalName = importCalendarName.trim() || `My Calendar ${new Date().getFullYear()}`;
-      setMasterCalendarName(finalName);
-
-      alert(`Schedule imported successfully!\n\n"${finalName}"\nFound ${data.coursesCount} courses.`);
-
-      // Load the new schedule
-      if (data.scheduleId) {
-        const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
-        const scheduleData = await scheduleResponse.json();
-        if (scheduleData.success) {
-          processImportedSchedule(scheduleData.schedule);
-          setImportedScheduleId(data.scheduleId);
-        }
-      }
-      handleCloseImportDialog();
-    } else {
-      alert(`Error: ${data.error}\n${data.details || ''}`);
-    }
-  } catch (error) {
-    console.error('Error importing schedule:', error);
-    alert(errorMsg);
-  } finally {
-    setIsLoading(false);
-  }
-};
 
 const handleImportClick = () => {
   setShowImportDialog(true);
@@ -1122,6 +1191,77 @@ const handleImportClick = () => {
       </div>
     )}
   </div>
+
+  {schedules.length > 0 && (
+  <div className="schedule-manager">
+    <p className="schedule-manager__title">Imported Schedules</p>
+    
+    <ul className="schedule-list">
+      {schedules.map((schedule) => {
+        const isExpanded = expandedScheduleIds.has(schedule.schedule_id);
+        const courseCount = schedule.courses?.length || 0;
+
+        return (
+          <li key={schedule.schedule_id} className="schedule-item">
+            <div className="schedule-header">
+              {/* Expand/collapse button */}
+              <button
+                className="schedule-expand"
+                onClick={() => toggleScheduleExpanded(schedule.schedule_id)}
+                aria-label={isExpanded ? 'Collapse' : 'Expand'}
+              >
+                {isExpanded ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronRight className="w-4 h-4" />
+                )}
+              </button>
+
+              {/* Schedule name and course count */}
+              <div 
+                className="schedule-info" 
+                onClick={() => toggleScheduleExpanded(schedule.schedule_id)}
+              >
+                <span className="schedule-name">
+                  {schedule.term || 'Untitled Schedule'}
+                </span>
+                <span className="schedule-count">
+                  {courseCount} course{courseCount !== 1 ? 's' : ''}
+                </span>
+              </div>
+
+              {/* Delete button */}
+              <button
+                className="schedule-delete"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  deleteEntireSchedule(schedule.schedule_id);
+                }}
+                aria-label={`Delete ${schedule.term || 'schedule'}`}
+                title="Delete entire schedule"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Expanded course list */}
+            {isExpanded && schedule.courses && schedule.courses.length > 0 && (
+              <ul className="course-list">
+                {schedule.courses.map((course, idx) => (
+                  <li key={idx} className="course-item">
+                    <span className="course-code">{course.course_code}</span>
+                    <span className="course-name-small">{course.course_name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  </div>
+)}
+
 </aside>
 
           <section className="cm-main-panel">
