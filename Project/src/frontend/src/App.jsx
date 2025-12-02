@@ -206,14 +206,14 @@ function App() {
   // Fetch the latest imported schedule from backend
   const fetchAllSchedules = async () => {
     try {
-      const response = await fetch('http://localhost:5001/api/schedules/all');
+      const response = await fetch('http://localhost:5000/api/schedules/all');
       const data = await response.json();
       
       if (data.success && data.schedules) {
         setSchedules(data.schedules);
         
         for (const schedule of data.schedules) {
-          const detailResponse = await fetch(`http://localhost:5001/api/schedules/${schedule.schedule_id}`);
+          const detailResponse = await fetch(`http://localhost:5000/api/schedules/${schedule.schedule_id}`);
           const detailData = await detailResponse.json();
           
           if (detailData.success) {
@@ -246,7 +246,7 @@ function App() {
     if (!confirmed) return;
   
     try {
-      const response = await fetch(`http://localhost:5001/api/schedules/${scheduleId}`, {
+      const response = await fetch(`http://localhost:5000/api/schedules/${scheduleId}`, {
         method: 'DELETE',
       });
       const data = await response.json();
@@ -376,7 +376,7 @@ const importSchedule = async (url, body, errorMsg) => {
       alert(`Schedule imported successfully!\n\n"${finalName}"\nFound ${data.coursesCount} courses.`);
 
       if (data.scheduleId) {
-        const scheduleResponse = await fetch(`http://localhost:5001/api/schedules/${data.scheduleId}`);
+        const scheduleResponse = await fetch(`http://localhost:5000/api/schedules/${data.scheduleId}`);
         const scheduleData = await scheduleResponse.json();
         
         if (scheduleData.success) {
@@ -721,7 +721,7 @@ const handleSaveTask = async (form) => {
         console.log('Sending DELETE request with:', requestBody);
         
         const response = await fetch(
-          `http://localhost:5001/api/meetings/${courseEvent.courseId}`,
+          `http://localhost:5000/api/meetings/${courseEvent.courseId}`,
           {
             method: 'DELETE',
             headers: {
@@ -927,7 +927,7 @@ const handleDeleteGroup = async (groupId) => {
   // Load personal events from database
 const loadPersonalEvents = async () => {
   try {
-    const response = await fetch('http://localhost:5001/api/personal-events');
+    const response = await fetch('http://localhost:5000/api/personal-events');
     const data = await response.json();
     
     if (data.success && data.events) {
@@ -950,7 +950,7 @@ const loadPersonalEvents = async () => {
   // Load task groups from database
   const loadTaskGroups = async () => {
     try {
-      const response = await fetch('http://localhost:5001/api/task-groups');
+      const response = await fetch('http://localhost:5000/api/task-groups');
       const data = await response.json();
       
       if (data.success && data.groups) {
@@ -985,7 +985,7 @@ const loadPersonalEvents = async () => {
         is_course: group.isCourse || false,
       };
       
-      const response = await fetch('http://localhost:5001/api/task-groups', {
+      const response = await fetch('http://localhost:5000/api/task-groups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(groupData),
@@ -1002,7 +1002,7 @@ const loadPersonalEvents = async () => {
   // Update task group in database
   const updateTaskGroupInDB = async (groupId, updates) => {
     try {
-      const response = await fetch(`http://localhost:5001/api/task-groups/${groupId}`, {
+      const response = await fetch(`http://localhost:5000/api/task-groups/${groupId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
@@ -1019,7 +1019,7 @@ const loadPersonalEvents = async () => {
   // Delete task group from database
   const deleteTaskGroupFromDB = async (groupId) => {
     try {
-      const response = await fetch(`http://localhost:5001/api/task-groups/${groupId}`, {
+      const response = await fetch(`http://localhost:5000/api/task-groups/${groupId}`, {
         method: 'DELETE',
       });
       
@@ -1043,7 +1043,7 @@ const loadPersonalEvents = async () => {
       
       // If task has dbId, update; otherwise create
       if (task.dbId) {
-        const response = await fetch(`http://localhost:5001/api/personal-events/${task.dbId}`, {
+        const response = await fetch(`http://localhost:5000/api/personal-events/${task.dbId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(eventData),
@@ -1051,7 +1051,7 @@ const loadPersonalEvents = async () => {
         const data = await response.json();
         return data.success;
       } else {
-        const response = await fetch('http://localhost:5001/api/personal-events', {
+        const response = await fetch('http://localhost:5000/api/personal-events', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(eventData),
@@ -1073,7 +1073,7 @@ const loadPersonalEvents = async () => {
   // Delete personal event from database
   const deletePersonalEventFromDB = async (dbId) => {
     try {
-      const response = await fetch(`http://localhost:5001/api/personal-events/${dbId}`, {
+      const response = await fetch(`http://localhost:5000/api/personal-events/${dbId}`, {
         method: 'DELETE',
       });
       const data = await response.json();
@@ -1098,7 +1098,7 @@ const handleImportClick = () => {
 
     const fileContent = await file.text();
     await importSchedule(
-      'http://localhost:5001/api/schedules/icalendar',
+      'http://localhost:5000/api/schedules/icalendar',
       { icalContent: fileContent },
       'Failed to import iCalendar file. Please check that the backend is running and try again.'
     );
@@ -1107,7 +1107,7 @@ const handleImportClick = () => {
 
   const handleQuestSubmit = async () => {
     await importSchedule(
-      'http://localhost:5001/api/schedules',
+      'http://localhost:5000/api/schedules',
       { scheduleText: scheduleInput },
       'Failed to import schedule. Please check that the backend is running and try again.'
     );
