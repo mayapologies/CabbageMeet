@@ -265,39 +265,42 @@ function App() {
   // Process imported schedule and create course groups
  // Replace your existing processImportedSchedule function with this enhanced version
 
-const processImportedSchedule = async (schedule, replaceExisting = true) => {
-  const courses = schedule.courses || [];
-  const courseEvents = [];
-  const courseGroupsMap = new Map();
+// Process imported schedule and create course groups
+  // Replace your existing processImportedSchedule function with this enhanced version
+  const processImportedSchedule = async (schedule, replaceExisting = true) => {
+    const courses = schedule.courses || [];
+    const courseEvents = [];
+    const courseGroupsMap = new Map();
 
-  // If replacing, clear existing course groups and events
-  if (replaceExisting) {
-    setTaskGroups(prev => prev.filter(g => !g.isCourse));
-    setCourseSchedule([]);
-  }
-
-  // Create a friendly schedule prefix for group names
-  const schedulePrefix = schedule.term || `Schedule ${schedule.schedule_id}`;
-
-  courses.forEach((course) => {
-    const courseCode = course.course_code;
-    // Add schedule term to course name to distinguish between multiple schedules
-    const groupName = replaceExisting ? courseCode : `${courseCode} (${schedulePrefix})`;
-
-    if (!courseGroupsMap.has(groupName)) {
-      const existingCourseGroups = taskGroups.filter(g => g.isCourse);
-      const colorIndex = (existingCourseGroups.length + courseGroupsMap.size) % GROUP_COLORS.length;
-      const color = GROUP_COLORS[colorIndex];
-      
-      courseGroupsMap.set(groupName, {
-        id: `course-grp-${schedule.schedule_id}-${courseCode.replace(/\s+/g, '-')}`,
-        name: groupName,
-        color: color,
-        isCourse: true,
-        scheduleId: schedule.schedule_id,
-        scheduleTerm: schedule.term,
-      });
+    // If replacing, clear existing course groups and events
+    if (replaceExisting) {
+      setTaskGroups(prev => prev.filter(g => !g.isCourse));
+      setCourseSchedule([]);
     }
+
+    // Create a friendly schedule prefix for group names
+    const schedulePrefix = schedule.term || `Schedule ${schedule.schedule_id}`;
+
+    // Assign ONE color for this entire schedule
+    const existingSchedules = new Set(taskGroups.filter(g => g.isCourse).map(g => g.scheduleId));
+    const scheduleColorIndex = existingSchedules.size % GROUP_COLORS.length;
+    const scheduleColor = GROUP_COLORS[scheduleColorIndex];
+
+    courses.forEach((course) => {
+      const courseCode = course.course_code;
+      // Add schedule term to course name to distinguish between multiple schedules
+      const groupName = replaceExisting ? courseCode : `${courseCode} (${schedulePrefix})`;
+
+      if (!courseGroupsMap.has(groupName)) {
+        courseGroupsMap.set(groupName, {
+          id: `course-grp-${schedule.schedule_id}-${courseCode.replace(/\s+/g, '-')}`,
+          name: groupName,
+          color: scheduleColor, // Use the same color for all courses in this schedule
+          isCourse: true,
+          scheduleId: schedule.schedule_id,
+          scheduleTerm: schedule.term,
+        });
+      }
 
     course.meetings.forEach(meeting => {
       if (!meeting.days || meeting.days.length === 0 || 
