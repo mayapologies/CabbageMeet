@@ -357,6 +357,68 @@ def create_app() -> Flask:
                 return jsonify({"success": False, "error": "Task group not found"}), 404
         except Exception as e:
             return _handle_import_error(e, "task group deletion")
+    
+    @app.route("/api/schedules/all", methods=["GET"])
+    def get_all_schedules():
+        """Get all imported schedules with basic info."""
+        try:
+            from database import get_db_connection
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            
+            cursor.execute('''
+                SELECT 
+                    s.schedule_id,
+                    s.term,
+                    s.created_at,
+                    COUNT(c.course_id) as course_count
+                FROM schedules s
+                LEFT JOIN courses c ON s.schedule_id = c.schedule_id
+                GROUP BY s.schedule_id
+                ORDER BY s.created_at DESC
+            ''')
+            
+            schedules = []
+            for row in cursor.fetchall():
+                schedules.append({
+                    'schedule_id': row['schedule_id'],
+                    'term': row['term'],
+                    'created_at': row['created_at'],
+                    'course_count': row['course_count']
+                })
+            
+            conn.close()
+            return jsonify({'success': True, 'schedules': schedules}), 200
+        except Exception as e:
+            return _handle_import_error(e, "schedules retrieval")
+
+
+    @app.route("/api/schedules/<int:schedule_id>", methods=["DELETE"])
+    def delete_schedule(schedule_id):
+        """Delete an entire schedule with all its courses and meetings."""
+        try:
+            from database import get_db_connection
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            
+            cursor.execute('SELECT schedule_id FROM schedules WHERE schedule_id = ?', (schedule_id,))
+            if not cursor.fetchone():
+                conn.close()
+                return jsonify({'success': False, 'error': 'Schedule not found'}), 404
+            
+            # Delete meetings, courses, then schedule
+            cursor.execute('''
+                DELETE FROM meetings 
+                WHERE course_id IN (SELECT course_id FROM courses WHERE schedule_id = ?)
+            ''', (schedule_id,))
+            cursor.execute('DELETE FROM courses WHERE schedule_id = ?', (schedule_id,))
+            cursor.execute('DELETE FROM schedules WHERE schedule_id = ?', (schedule_id,))
+            
+            conn.commit()
+            conn.close()
+            return jsonify({'success': True, 'message': 'Schedule deleted successfully'}), 200
+        except Exception as e:
+            return _handle_import_error(e, "schedule deletion")
 
 
     return app

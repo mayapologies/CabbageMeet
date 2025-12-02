@@ -236,8 +236,6 @@ def init_db():
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_user_id ON personal_events(user_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_personal_events_start ON personal_events(start_datetime)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_task_groups_user_id ON task_groups(user_id)')
-    
-
 
     conn.commit()
     conn.close()
