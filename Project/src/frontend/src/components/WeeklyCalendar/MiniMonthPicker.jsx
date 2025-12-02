@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 import "./WeeklyCalendar.css";
 import { getMonthMatrix, isSameDay } from "./calendarUtils";
 
-const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
+const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function MiniMonthPicker({ currentDate, onSelectDate, onNavigateMonth }) {
 	const matrix = useMemo(() => getMonthMatrix(currentDate), [currentDate]);
@@ -27,7 +27,7 @@ export default function MiniMonthPicker({ currentDate, onSelectDate, onNavigateM
 			<div className="cm-mini-picker-grid">
 				{WEEKDAY_LABELS.map((label) => (
 					<span key={label} className="cm-mini-picker-label">
-						{label}
+						{label[0]}
 					</span>
 				))}
 				{matrix.map((week) =>
@@ -56,5 +56,3 @@ export default function MiniMonthPicker({ currentDate, onSelectDate, onNavigateM
 		</div>
 	);
 }
-
-

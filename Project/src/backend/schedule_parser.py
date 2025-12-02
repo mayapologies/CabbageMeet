@@ -110,13 +110,14 @@ def parse_course(text: str) -> Course:
     lines = text.split('\n')
     
     # Parse course code and name (first line)
-    header_match = re.search(r'([A-Z]+\s+\d+)\s+-\s+(.+)', lines[0])
+    header_match = re.search(r'([A-Z]+\s+\d+[A-Z]*)\s+-\s+(.+)', lines[0])
     if header_match:
         course.course_code = header_match.group(1)
         course.course_name = header_match.group(2)
     
     # Find Status/Units/Grading section
     for i, line in enumerate(lines):
+        # Tab-separated format
         if line.strip() == "Status\tUnits\tGrading\tDeadlines":
             if i + 1 < len(lines):
                 course.status = lines[i + 1].strip()
@@ -128,13 +129,33 @@ def parse_course(text: str) -> Course:
             if i + 3 < len(lines):
                 course.grading_basis = lines[i + 3].strip()
             break
+        # Newline-separated format
+        if line.strip() == "Status" and i + 7 < len(lines):
+            if (lines[i + 1].strip() == "Units" and
+                lines[i + 2].strip() == "Grading" and
+                lines[i + 3].strip() == "Deadlines"):
+                course.status = lines[i + 4].strip()
+                try:
+                    course.units = float(lines[i + 5].strip())
+                except:
+                    pass
+                course.grading_basis = lines[i + 6].strip()
+                break
     
     # Find the class table
     table_start = -1
     for i, line in enumerate(lines):
+        # Tab-separated format
         if line.strip() == "Class Nbr\tSection\tComponent\tDays & Times\tRoom\tInstructor\tStart/End Date":
             table_start = i + 1
             break
+        # Newline-separated format
+        if line.strip() == "Class Nbr" and i + 6 < len(lines):
+            if (lines[i + 1].strip() == "Section" and
+                lines[i + 2].strip() == "Component" and
+                lines[i + 3].strip() == "Days & Times"):
+                table_start = i + 7
+                break
     
     if table_start == -1:
         return course
@@ -306,7 +327,8 @@ def parse_quest_schedule(text: str) -> Schedule:
     
     # Split by courses
     # Each course starts with "COURSE_CODE - Course Name"
-    course_pattern = r'([A-Z]+\s+\d+)\s+-\s+([^\n]+)\n'
+    # Course codes can have letters after numbers (e.g., ENGL 100B)
+    course_pattern = r'([A-Z]+\s+\d+[A-Z]*)\s+-\s+([^\n]+)\n'
     
     # Find all course start positions
     course_starts = []
