@@ -173,6 +173,15 @@ function App() {
   const [importCalendarName, setImportCalendarName] = useState('');
   const [importMethod, setImportMethod] = useState('quest');
 
+  // Meeting suggestions state
+  const [showSuggestionsDialog, setShowSuggestionsDialog] = useState(false);
+  const [selectedScheduleIds, setSelectedScheduleIds] = useState([]);
+  const [selectedDays, setSelectedDays] = useState(['M', 'T', 'W', 'Th', 'F', 'S', 'Su']);
+  const [meetingDuration, setMeetingDuration] = useState(60);
+  const [suggestions, setSuggestions] = useState([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [weekRange, setWeekRange] = useState(null);
+
 
   // Visibility state for calendars
   const [calendarVisibility, setCalendarVisibility] = useState({});
@@ -1116,6 +1125,74 @@ const handleImportClick = () => {
     );
   };
 
+  // Handle opening suggestions dialog
+  const handleOpenSuggestionsDialog = () => {
+    if (schedules.length < 2) {
+      alert('Please import at least 2 schedules to find common meeting times.');
+      return;
+    }
+    // Pre-select all schedules by default
+    setSelectedScheduleIds(schedules.map(s => s.schedule_id));
+    setShowSuggestionsDialog(true);
+  };
+
+  // Fetch meeting suggestions from API
+  const handleFetchSuggestions = async () => {
+    if (selectedScheduleIds.length === 0) {
+      alert('Please select at least one schedule.');
+      return;
+    }
+
+    setLoadingSuggestions(true);
+    try {
+      const response = await fetch('http://localhost:5000/api/meeting-suggestions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          schedule_ids: selectedScheduleIds,
+          preferred_days: selectedDays,
+          duration_minutes: meetingDuration,
+          max_suggestions: 100  // Show lots of suggestions
+        })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setSuggestions(data.suggestions);
+        setWeekRange(data.week_range);
+        if (data.suggestions.length === 0) {
+          alert('No common free time found with the current preferences. Try different days or shorter duration.');
+        }
+      } else {
+        alert('Error: ' + data.error);
+      }
+    } catch (error) {
+      console.error('Error fetching suggestions:', error);
+      alert('Failed to fetch meeting suggestions. Please check that the backend is running.');
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  };
+
+  // Toggle schedule selection
+  const toggleScheduleSelection = (scheduleId) => {
+    setSelectedScheduleIds(prev =>
+      prev.includes(scheduleId)
+        ? prev.filter(id => id !== scheduleId)
+        : [...prev, scheduleId]
+    );
+  };
+
+  // Toggle day selection
+  const toggleDaySelection = (day) => {
+    setSelectedDays(prev =>
+      prev.includes(day)
+        ? prev.filter(d => d !== day)
+        : [...prev, day]
+    );
+  };
+
   return (
     <div className="cm-page">
       <header className="cm-toolbar">
@@ -1143,6 +1220,11 @@ const handleImportClick = () => {
           <button className="cm-btn primary" onClick={handleImportClick}>
             Import Calendar
           </button>
+          {schedules.length >= 2 && (
+            <button className="cm-btn primary" onClick={handleOpenSuggestionsDialog}>
+              Meeting Suggestions
+            </button>
+          )}
         </div>
       </header>
 
@@ -1379,6 +1461,146 @@ const handleImportClick = () => {
           }
         >
           {isLoading ? 'Importing...' : 'Import Schedule'}
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+{/* Meeting Suggestions Dialog */}
+{showSuggestionsDialog && (
+  <div className="modal-overlay" onClick={() => setShowSuggestionsDialog(false)}>
+    <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '600px' }}>
+      <div className="modal-header">
+        <h2>Find Common Meeting Times</h2>
+        <button className="close-button" onClick={() => setShowSuggestionsDialog(false)}>×</button>
+      </div>
+
+      <div className="modal-body">
+        {/* Schedule Selection */}
+        <div style={{ marginBottom: '20px' }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#f0f0f0' }}>
+            Select Schedules to Compare:
+          </label>
+          {schedules.map(schedule => (
+            <div key={schedule.schedule_id} style={{ marginBottom: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', color: '#f0f0f0' }}>
+                <input
+                  type="checkbox"
+                  checked={selectedScheduleIds.includes(schedule.schedule_id)}
+                  onChange={() => toggleScheduleSelection(schedule.schedule_id)}
+                  style={{ marginRight: '8px' }}
+                />
+                {schedule.term || `Schedule ${schedule.schedule_id}`}
+              </label>
+            </div>
+          ))}
+        </div>
+
+        {/* Day Selection */}
+        <div style={{ marginBottom: '20px' }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#f0f0f0' }}>
+            Preferred Days:
+          </label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {[
+              { key: 'M', label: 'Mon' },
+              { key: 'T', label: 'Tue' },
+              { key: 'W', label: 'Wed' },
+              { key: 'Th', label: 'Thu' },
+              { key: 'F', label: 'Fri' },
+              { key: 'S', label: 'Sat' },
+              { key: 'Su', label: 'Sun' }
+            ].map(day => (
+              <button
+                key={day.key}
+                onClick={() => toggleDaySelection(day.key)}
+                style={{
+                  padding: '8px 12px',
+                  border: selectedDays.includes(day.key) ? '2px solid #5B8DEF' : '1px solid #ccc',
+                  borderRadius: '4px',
+                  background: selectedDays.includes(day.key) ? '#5B8DEF' : 'white',
+                  color: selectedDays.includes(day.key) ? 'white' : '#333',
+                  cursor: 'pointer',
+                  fontWeight: selectedDays.includes(day.key) ? 'bold' : 'normal'
+                }}
+              >
+                {day.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Duration Selection */}
+        <div style={{ marginBottom: '20px' }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#f0f0f0' }}>
+            Meeting Duration (minutes):
+          </label>
+          <input
+            type="number"
+            value={meetingDuration}
+            onChange={(e) => setMeetingDuration(Number(e.target.value))}
+            min="15"
+            step="15"
+            style={{ padding: '8px', width: '100%', border: '1px solid #ccc', borderRadius: '4px' }}
+          />
+        </div>
+
+        {/* Fetch Button */}
+        <button
+          onClick={handleFetchSuggestions}
+          disabled={loadingSuggestions || selectedScheduleIds.length === 0}
+          style={{
+            width: '100%',
+            padding: '12px',
+            background: '#5B8DEF',
+            color: 'white',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: loadingSuggestions ? 'wait' : 'pointer',
+            marginBottom: '20px'
+          }}
+        >
+          {loadingSuggestions ? 'Finding times...' : 'Find Meeting Times'}
+        </button>
+
+        {/* Results */}
+        {suggestions.length > 0 && (
+          <div>
+            <h3 style={{ marginBottom: '8px', color: '#f0f0f0' }}>Suggested Times:</h3>
+            {weekRange && (
+              <p style={{ fontSize: '14px', color: '#d0d0d0', marginBottom: '12px' }}>
+                For the week of {new Date(weekRange.start).toLocaleDateString()} - {new Date(weekRange.end).toLocaleDateString()}
+              </p>
+            )}
+            <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+              {suggestions.map((suggestion, index) => (
+                <div
+                  key={index}
+                  style={{
+                    padding: '12px',
+                    border: '1px solid #e0e0e0',
+                    borderRadius: '4px',
+                    marginBottom: '8px',
+                    background: '#f9f9f9'
+                  }}
+                >
+                  <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>
+                    {mapDay(suggestion.day)} - {suggestion.start_time} to {suggestion.end_time}
+                  </div>
+                  <div style={{ fontSize: '14px', color: '#666' }}>
+                    Duration: {suggestion.duration_minutes} minutes
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="modal-footer">
+        <button className="cancel-button" onClick={() => setShowSuggestionsDialog(false)}>
+          Close
         </button>
       </div>
     </div>

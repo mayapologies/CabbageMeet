@@ -163,13 +163,13 @@ def find_gaps(busy_blocks: List[Dict[str, int]],
     return gaps
 
 
-def find_common_free_time(schedules: List[Dict[str, Any]], 
+def find_common_free_time(schedules: List[Dict[str, Any]],
                           options: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """
     Find common free time across multiple schedules.
-    
+
     This is the main algorithm for PBI-13.
-    
+
     Parameters:
         schedules: List of schedule dictionaries from database (via get_schedule_from_db)
                    Each schedule has format:
@@ -186,7 +186,9 @@ def find_common_free_time(schedules: List[Dict[str, Any]],
                                        'start_time': '9:00AM',
                                        'end_time': '10:20AM',
                                        'location': str,
-                                       'instructor': str
+                                       'instructor': str,
+                                       'start_date': 'YYYY-MM-DD',
+                                       'end_date': 'YYYY-MM-DD'
                                    }
                                ]
                            }
@@ -196,8 +198,10 @@ def find_common_free_time(schedules: List[Dict[str, Any]],
                  - min_duration: Minimum free time in minutes (default: 30)
                  - start_hour: Day start hour (default: 8)
                  - end_hour: Day end hour (default: 22)
-                 - days_of_week: List of days to check (default: ['M', 'T', 'W', 'Th', 'F'])
-    
+                 - days_of_week: List of days to check (default: ['M', 'T', 'W', 'Th', 'F', 'S', 'Su'])
+                 - week_start_date: Start date to filter meetings (ISO format YYYY-MM-DD)
+                 - week_end_date: End date to filter meetings (ISO format YYYY-MM-DD)
+
     Returns:
         List of free time blocks:
         [
@@ -210,14 +214,32 @@ def find_common_free_time(schedules: List[Dict[str, Any]],
             ...
         ]
     """
+    from datetime import datetime as dt
+
     # Default options
     if options is None:
         options = {}
-    
+
     min_duration = options.get('min_duration', 30)
     start_hour = options.get('start_hour', 8)
     end_hour = options.get('end_hour', 22)
-    days_of_week = options.get('days_of_week', ['M', 'T', 'W', 'Th', 'F'])
+    days_of_week = options.get('days_of_week', ['M', 'T', 'W', 'Th', 'F', 'S', 'Su'])
+    week_start_date = options.get('week_start_date')
+    week_end_date = options.get('week_end_date')
+
+    # Parse date range if provided
+    filter_start = None
+    filter_end = None
+    if week_start_date:
+        try:
+            filter_start = dt.fromisoformat(week_start_date).date()
+        except:
+            pass
+    if week_end_date:
+        try:
+            filter_end = dt.fromisoformat(week_end_date).date()
+        except:
+            pass
     
     day_start = start_hour * 60
     day_end = end_hour * 60
@@ -232,27 +254,44 @@ def find_common_free_time(schedules: List[Dict[str, Any]],
         for schedule in schedules:
             if not schedule or 'courses' not in schedule:
                 continue
-            
+
             for course in schedule['courses']:
                 if not course or 'meetings' not in course:
                     continue
-                
+
                 for meeting in course['meetings']:
                     if not meeting or 'days' not in meeting:
                         continue
-                    
+
                     # Check if this meeting is on the current day
                     if day in meeting['days']:
+                        # Date range filtering
+                        if filter_start and filter_end:
+                            meeting_start = meeting.get('start_date', '')
+                            meeting_end = meeting.get('end_date', '')
+
+                            # Skip if meeting has dates and they don't overlap with filter range
+                            if meeting_start and meeting_end:
+                                try:
+                                    m_start = dt.strptime(meeting_start, '%Y-%m-%d').date()
+                                    m_end = dt.strptime(meeting_end, '%Y-%m-%d').date()
+
+                                    # Check if meeting date range overlaps with filter range
+                                    if m_end < filter_start or m_start > filter_end:
+                                        continue  # Skip this meeting
+                                except:
+                                    pass  # If date parsing fails, include the meeting
+
                         start_time_str = meeting.get('start_time', '')
                         end_time_str = meeting.get('end_time', '')
-                        
+
                         # Skip TBA meetings or meetings without times
                         if not start_time_str or not end_time_str:
                             continue
-                        
+
                         start_minutes = time_to_minutes(start_time_str)
                         end_minutes = time_to_minutes(end_time_str)
-                        
+
                         # Only add valid time blocks
                         if start_minutes > 0 and end_minutes > start_minutes:
                             all_busy_blocks.append({
@@ -262,7 +301,7 @@ def find_common_free_time(schedules: List[Dict[str, Any]],
         
         # Merge overlapping busy blocks
         merged_busy = merge_overlapping_blocks(all_busy_blocks)
-        
+
         # Find free time gaps
         gaps = find_gaps(merged_busy, day_start, day_end, min_duration)
         
@@ -301,5 +340,69 @@ def get_free_time_for_schedule_ids(schedule_ids: List[int],
     
     if not schedules:
         return []
-    
+
     return find_common_free_time(schedules, options)
+
+
+def suggest_meeting_times(free_time_blocks: List[Dict[str, Any]],
+                         preferred_days: List[str],
+                         duration_needed: int,
+                         max_suggestions: int = 3) -> List[Dict[str, Any]]:
+    """
+    Filter free time blocks and suggest specific meeting time slots.
+
+    Parameters:
+        free_time_blocks: Output from find_common_free_time()
+        preferred_days: List of preferred days like ['M', 'W', 'F']
+        duration_needed: Meeting duration in minutes (e.g., 60)
+        max_suggestions: Maximum number of suggestions to return (default: 3)
+
+    Returns:
+        List of suggested meeting time slots (up to max_suggestions)
+    """
+    suggestions = []
+
+    # Process each free time block
+    for block in free_time_blocks:
+        # Must be on a preferred day
+        if block['day'] not in preferred_days:
+            continue
+
+        # Must have enough duration
+        if block['duration_minutes'] < duration_needed:
+            continue
+
+        # Break the free block into specific meeting slots
+        start_minutes = time_to_minutes(block['start_time'])
+        end_minutes = time_to_minutes(block['end_time'])
+
+        # Generate meeting slots within this free block
+        current_start = start_minutes
+        while current_start + duration_needed <= end_minutes:
+            meeting_end = current_start + duration_needed
+
+            suggestions.append({
+                'day': block['day'],
+                'start_time': minutes_to_time(current_start),
+                'end_time': minutes_to_time(meeting_end),
+                'duration_minutes': duration_needed
+            })
+
+            # Move to next potential slot (30-minute intervals)
+            current_start += 30
+
+            # Stop if we have enough suggestions
+            if len(suggestions) >= max_suggestions:
+                break
+
+        if len(suggestions) >= max_suggestions:
+            break
+
+    # Sort by day order and time
+    day_order = {day: i for i, day in enumerate(['M', 'T', 'W', 'Th', 'F', 'S', 'Su'])}
+    suggestions.sort(key=lambda x: (
+        day_order.get(x['day'], 99),
+        time_to_minutes(x['start_time'])
+    ))
+
+    return suggestions[:max_suggestions]

@@ -16,12 +16,28 @@ from pathlib import Path
 
 # Helper functions
 def serialize_time(time_obj):
-    """Convert time object to string for JSON serialization."""
+    """Convert time object to 12-hour format string (HH:MMAM/PM)."""
     if time_obj is None:
         return None
     if isinstance(time_obj, str):
         return time_obj
-    return time_obj.strftime("%H:%M:%S") if hasattr(time_obj, 'strftime') else str(time_obj)
+
+    if hasattr(time_obj, 'hour'):
+        # Convert to 12-hour format with AM/PM
+        hour = time_obj.hour
+        minute = time_obj.minute
+        am_pm = "AM"
+
+        if hour >= 12:
+            am_pm = "PM"
+            if hour > 12:
+                hour -= 12
+        elif hour == 0:
+            hour = 12
+
+        return f"{hour}:{minute:02d}{am_pm}"
+
+    return str(time_obj)
 
 def serialize_date(date_obj):
     """Convert date object to string for JSON serialization."""
