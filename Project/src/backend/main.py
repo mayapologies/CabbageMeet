@@ -12,18 +12,6 @@ from database import (
     get_user_schedules
 )
 
-# from src.backend.database import (
-#     init_db,
-#     save_schedule_to_db,
-#     get_schedule_from_db,
-#     get_user_schedules
-# )
-# from src.backend.schedule_parser import (
-#     parse_quest_schedule,
-#     parse_icalendar,
-#     ScheduleParseError
-# )
-
 def create_app() -> Flask:
     """Create and configure the Flask application."""
     app = Flask(__name__)
@@ -420,6 +408,81 @@ def create_app() -> Flask:
         except Exception as e:
             return _handle_import_error(e, "schedule deletion")
 
+    @app.route("/api/meeting-suggestions", methods=["POST"])
+    def suggest_meeting_times_endpoint():
+        """
+        Suggest meeting times based on common free time and preferences.
+
+        Request body:
+        {
+            "schedule_ids": [1, 2, 3],
+            "preferred_days": ["M", "W", "F", "S", "Su"],  // M, T, W, Th, F, S (Sat), Su (Sun)
+            "duration_minutes": 60,
+            "max_suggestions": 3
+        }
+        """
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({"success": False, "error": "Invalid request. Expected JSON body."}), 400
+
+            schedule_ids = data.get("schedule_ids", [])
+            preferred_days = data.get("preferred_days", ["M", "T", "W", "Th", "F", "S", "Su"])
+            duration_minutes = data.get("duration_minutes", 60)
+            max_suggestions = data.get("max_suggestions", 3)
+
+            if not schedule_ids:
+                return jsonify({
+                    "success": False,
+                    "error": "schedule_ids required"
+                }), 400
+
+            # Use existing helper function to get free times
+            from free_time_algorithm import get_free_time_for_schedule_ids, suggest_meeting_times
+            from datetime import datetime, timedelta
+
+            # Calculate this week's date range
+            today = datetime.now().date()
+            # Get Monday of this week
+            days_since_monday = (today.weekday()) % 7  # Monday = 0
+            week_start = today - timedelta(days=days_since_monday)
+            week_end = week_start + timedelta(days=6)  # Sunday
+
+            # Get all common free time for this week
+            # NOTE: Temporarily disable date filtering to see if it's the issue
+            free_times = get_free_time_for_schedule_ids(
+                schedule_ids,
+                options={
+                    'min_duration': duration_minutes,
+                    # Commenting out date filtering for now
+                    # 'week_start_date': week_start.isoformat(),
+                    # 'week_end_date': week_end.isoformat()
+                }
+            )
+
+            # Filter and get top suggestions
+            suggestions = suggest_meeting_times(
+                free_times,
+                preferred_days,
+                duration_minutes,
+                max_suggestions
+            )
+
+            return jsonify({
+                "success": True,
+                "suggestions": suggestions,
+                "total_available": len([
+                    block for block in free_times
+                    if block['day'] in preferred_days and block['duration_minutes'] >= duration_minutes
+                ]),
+                "week_range": {
+                    "start": week_start.isoformat(),
+                    "end": week_end.isoformat()
+                }
+            }), 200
+
+        except Exception as e:
+            return _handle_import_error(e, "meeting suggestion")
 
     return app
 
