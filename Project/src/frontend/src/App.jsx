@@ -181,7 +181,11 @@ function App() {
   const [suggestions, setSuggestions] = useState([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [weekRange, setWeekRange] = useState(null);
+  const [showSuggestionsOnCalendar, setShowSuggestionsOnCalendar] = useState(false);
 
+  // Rename schedule state
+  const [editingScheduleId, setEditingScheduleId] = useState(null);
+  const [editingScheduleName, setEditingScheduleName] = useState('');
 
   // Visibility state for calendars
   const [calendarVisibility, setCalendarVisibility] = useState({});
@@ -212,22 +216,30 @@ function App() {
   loadPersonalEvents();
 }, []);
 
-  // Fetch the latest imported schedule from backend
+  // Fetch all schedules from backend and load them
   const fetchAllSchedules = async () => {
     try {
       const response = await fetch('http://localhost:5000/api/schedules/all');
       const data = await response.json();
-      
+
       if (data.success && data.schedules) {
-        setSchedules(data.schedules);
-        
+        // Fetch full details for all schedules
+        const allScheduleDetails = [];
         for (const schedule of data.schedules) {
           const detailResponse = await fetch(`http://localhost:5000/api/schedules/${schedule.schedule_id}`);
           const detailData = await detailResponse.json();
-          
+
           if (detailData.success) {
-            await processImportedSchedule(detailData.schedule, false);
+            allScheduleDetails.push(detailData.schedule);
           }
+        }
+
+        // Update schedules state with full details
+        setSchedules(allScheduleDetails);
+
+        // Process all schedules at once
+        if (allScheduleDetails.length > 0) {
+          await processAllSchedules(allScheduleDetails);
         }
       }
     } catch (error) {
@@ -247,6 +259,163 @@ function App() {
     });
   };
   
+  // Process multiple schedules at once (for initial load)
+  const processAllSchedules = async (schedules) => {
+    const allCourseEvents = [];
+    const allCourseGroups = [];
+    const colorsBySchedule = new Map();
+
+    // Assign one color per schedule
+    schedules.forEach((schedule, index) => {
+      const scheduleColor = GROUP_COLORS[index % GROUP_COLORS.length];
+      colorsBySchedule.set(schedule.schedule_id, scheduleColor);
+    });
+
+    // Process each schedule
+    for (const schedule of schedules) {
+      const courses = schedule.courses || [];
+      const schedulePrefix = schedule.term || `Schedule ${schedule.schedule_id}`;
+      const scheduleColor = colorsBySchedule.get(schedule.schedule_id);
+
+      courses.forEach((course) => {
+        const courseCode = course.course_code;
+        const groupName = `${courseCode} (${schedulePrefix})`;
+
+        // Create course group
+        const courseGroup = {
+          id: `course-grp-${schedule.schedule_id}-${courseCode.replace(/\s+/g, '-')}`,
+          name: groupName,
+          color: scheduleColor,
+          isCourse: true,
+          scheduleId: schedule.schedule_id,
+          scheduleTerm: schedule.term,
+        };
+        allCourseGroups.push(courseGroup);
+
+        // Process meetings
+        course.meetings.forEach(meeting => {
+          if (!meeting.days || meeting.days.length === 0 ||
+              meeting.days.includes('TBA') ||
+              !meeting.start_time || !meeting.end_time) {
+            return;
+          }
+
+          meeting.days.forEach(day => {
+            const mappedDay = mapDay(day);
+            if (!mappedDay || mappedDay === 'TBA') return;
+
+            const startTime = convertTo24Hour(meeting.start_time);
+            const endTime = convertTo24Hour(meeting.end_time);
+
+            allCourseEvents.push({
+              id: createId('course-event'),
+              courseId: course.course_id,
+              course: groupName,
+              originalCourse: courseCode,
+              type: meeting.component || course.component || 'LEC',
+              day: mappedDay,
+              originalDay: day,
+              start: startTime,
+              end: endTime,
+              location: meeting.location || '',
+              instructor: meeting.instructor || '',
+              startDate: meeting.start_date,
+              endDate: meeting.end_date,
+              scheduleId: schedule.schedule_id,
+            });
+          });
+        });
+      });
+    }
+
+    // Save all course groups to database
+    for (const group of allCourseGroups) {
+      await saveTaskGroupToDB(group);
+    }
+
+    // Update state with all groups and events
+    setTaskGroups(prev => {
+      const personalGroups = prev.filter(g => !g.isCourse);
+      return [...allCourseGroups, ...personalGroups];
+    });
+
+    setCourseSchedule(allCourseEvents);
+  };
+
+  const startEditingSchedule = (scheduleId, currentName) => {
+    setEditingScheduleId(scheduleId);
+    setEditingScheduleName(currentName);
+  };
+
+  const cancelEditingSchedule = () => {
+    setEditingScheduleId(null);
+    setEditingScheduleName('');
+  };
+
+  const saveScheduleName = async (scheduleId) => {
+    if (!editingScheduleName.trim()) {
+      alert('Schedule name cannot be empty');
+      cancelEditingSchedule();
+      return;
+    }
+
+    const newName = editingScheduleName.trim();
+
+    try {
+      console.log('Renaming schedule', scheduleId, 'to:', newName);
+
+      const response = await fetch(`http://localhost:5000/api/schedules/${scheduleId}/rename`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newName })
+      });
+
+      const data = await response.json();
+      console.log('Rename response:', data);
+
+      if (data.success) {
+        // Update local state
+        setSchedules(prev => prev.map(s =>
+          s.schedule_id === scheduleId ? { ...s, term: data.name } : s
+        ));
+
+        // Update task groups that reference this schedule
+        setTaskGroups(prev => prev.map(g => {
+          if (g.isCourse && g.scheduleId === scheduleId) {
+            const courseCode = g.name.split(' (')[0]; // Extract just the course code
+            return {
+              ...g,
+              name: `${courseCode} (${data.name})`,
+              scheduleTerm: data.name
+            };
+          }
+          return g;
+        }));
+
+        // Update course events
+        setCourseSchedule(prev => prev.map(event => {
+          if (event.scheduleId === scheduleId) {
+            const courseCode = event.originalCourse || event.course.split(' (')[0];
+            return {
+              ...event,
+              course: `${courseCode} (${data.name})`
+            };
+          }
+          return event;
+        }));
+
+        cancelEditingSchedule();
+      } else {
+        alert('Error: ' + data.error);
+        cancelEditingSchedule();
+      }
+    } catch (error) {
+      console.error('Error renaming schedule:', error);
+      alert('Failed to rename schedule');
+      cancelEditingSchedule();
+    }
+  };
+
   const deleteEntireSchedule = async (scheduleId) => {
     const schedule = schedules.find(s => s.schedule_id === scheduleId);
     const confirmed = window.confirm(
@@ -445,6 +614,38 @@ const importSchedule = async (url, body, errorMsg) => {
   const currentDayKey = DAY_KEY_BY_JS_INDEX[currentDate.getDay()];
   const defaultGroupId = taskGroups.find(g => !g.isCourse)?.id ?? taskGroups[0]?.id ?? null;
 
+  // Convert suggestions to calendar events
+  const convertSuggestionsToEvents = (suggestions, weekDays) => {
+    if (!showSuggestionsOnCalendar || suggestions.length === 0) return [];
+
+    // Map day abbreviations to actual dates this week
+    const dayMap = {
+      'M': weekDays[0]?.fullDate,   // Monday
+      'T': weekDays[1]?.fullDate,   // Tuesday
+      'W': weekDays[2]?.fullDate,   // Wednesday
+      'Th': weekDays[3]?.fullDate,  // Thursday
+      'F': weekDays[4]?.fullDate,   // Friday
+      'S': weekDays[5]?.fullDate,   // Saturday
+      'Su': weekDays[6]?.fullDate   // Sunday
+    };
+
+    return suggestions
+      .filter(suggestion => dayMap[suggestion.day]) // Only include days in current week
+      .map((suggestion, index) => ({
+        course: '💡 Available Time',
+        type: 'Suggestion',
+        day: mapDay(suggestion.day),
+        start: convertTo24Hour(suggestion.start_time),
+        end: convertTo24Hour(suggestion.end_time),
+        color: '#81C784',  // Light green
+        metadata: {
+          eventType: 'suggestion',
+          suggestionId: index,
+          suggestionData: suggestion
+        }
+      }));
+  };
+
   // Combine course schedule and personal tasks into calendar events
   const calendarEvents = useMemo(() => {
     const weekStart = getWeekStart(currentDate);
@@ -495,9 +696,12 @@ const importSchedule = async (url, body, errorMsg) => {
           metadata: { courseEventId: event.id, eventType: 'course' },
         };
       });
-    
-    return [...courseEvents, ...taskEvents];
-  }, [tasks, taskGroups, courseSchedule, currentDate, calendarVisibility]); // ADDED dependency
+
+    // Add suggestion events if enabled
+    const suggestionEvents = convertSuggestionsToEvents(suggestions, weekDays);
+
+    return [...courseEvents, ...taskEvents, ...suggestionEvents];
+  }, [tasks, taskGroups, courseSchedule, currentDate, calendarVisibility, suggestions, showSuggestionsOnCalendar, weekDays]);
 
   // Calculate group counts
   const groupsWithCounts = useMemo(() => {
@@ -573,11 +777,41 @@ const importSchedule = async (url, body, errorMsg) => {
 
  const handleEventSelect = (metadata, event) => {
   if (!metadata) return;
-  
+
   const anchor = event
     ? { x: event.clientX, y: event.clientY }
     : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-  
+
+  // Handle suggestion clicks - open TaskPopover pre-filled
+  if (metadata.eventType === 'suggestion') {
+    const suggestion = metadata.suggestionData;
+
+    // Map suggestion day to actual date
+    const dayMap = {
+      'M': weekDays[0]?.fullDate,
+      'T': weekDays[1]?.fullDate,
+      'W': weekDays[2]?.fullDate,
+      'Th': weekDays[3]?.fullDate,
+      'F': weekDays[4]?.fullDate,
+      'S': weekDays[5]?.fullDate,
+      'Su': weekDays[6]?.fullDate
+    };
+
+    const dateForDay = dayMap[suggestion.day];
+    if (!dateForDay || !defaultGroupId) return;
+
+    // Open TaskPopover pre-filled with suggestion
+    openTaskPopover({
+      title: 'Team Meeting',  // Default title, user can change
+      groupId: defaultGroupId,
+      dateISO: dateForDay.toISOString(),
+      dayLabel: formatDayLabel(dateForDay),
+      startTime: convertTo24Hour(suggestion.start_time),
+      duration: suggestion.duration_minutes
+    }, anchor);
+    return;
+  }
+
   // Handle personal task events
   if (metadata.taskId) {
     const task = tasks.find((t) => t.id === metadata.taskId);
@@ -1097,9 +1331,13 @@ const loadPersonalEvents = async () => {
   };
 
 
-const handleImportClick = () => {
+const handleImportClick = async () => {
   setShowImportDialog(true);
-  setImportCalendarName(`Fall ${new Date().getFullYear()}`); // Smart default
+
+  // Generate default name based on current schedule count
+  const nextNumber = schedules.length + 1;
+  setImportCalendarName(`Schedule ${nextNumber}`);
+
   setScheduleInput('');
   setImportMethod('quest');
 };
@@ -1111,16 +1349,26 @@ const handleImportClick = () => {
     const fileContent = await file.text();
     await importSchedule(
       'http://localhost:5000/api/schedules/icalendar',
-      { icalContent: fileContent },
+      {
+        icalContent: fileContent,
+        scheduleName: importCalendarName.trim()
+      },
       'Failed to import iCalendar file. Please check that the backend is running and try again.'
     );
     event.target.value = '';
   };
 
   const handleQuestSubmit = async () => {
+    const scheduleName = importCalendarName.trim();
+    console.log('DEBUG: Importing with name:', scheduleName);
+    console.log('DEBUG: importCalendarName state:', importCalendarName);
+
     await importSchedule(
       'http://localhost:5000/api/schedules',
-      { scheduleText: scheduleInput },
+      {
+        scheduleText: scheduleInput,
+        scheduleName: scheduleName
+      },
       'Failed to import schedule. Please check that the backend is running and try again.'
     );
   };
@@ -1237,45 +1485,7 @@ const handleImportClick = () => {
     onSelectDate={handleMiniSelect}
   />
 
-  {/* MAIN NAMABLE + COLLAPSIBLE CALENDAR */}
-  <div className="master-calendar-wrapper">
-    <div
-      className="master-calendar-header"
-      onClick={() => setIsMasterCollapsed(prev => !prev)}
-    >
-     <span className="master-arrow">
-      {isMasterCollapsed ? '▶' : '▼'}
-     </span>
-      <span className="master-calendar-name">
-        {masterCalendarName}
-      </span>
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          const newName = prompt("Calendar name:", masterCalendarName);
-          if (newName?.trim()) setMasterCalendarName(newName.trim());
-        }}
-        className="rename-btn"
-        title="Rename main calendar"
-      >
-        Edit
-      </button>
-    </div>
-
-    {!isMasterCollapsed && (
-      <div className="master-calendar-body">
-        <TaskSidebar
-  groups={groupsWithCounts}
-  tasks={tasks}
-  courseSchedule={courseSchedule}
-  onAddGroup={handleAddGroup}
-  onDeleteGroup={handleDeleteGroup}
-  onUpdateGroupColor={handleUpdateGroupColor}
-  onToggleVisibility={toggleCalendarVisibility}
-/>
-      </div>
-    )}
-  </div>
+  {/* Removed "My Schedule" section - using only Imported Schedules */}
 
   {schedules.length > 0 && (
   <div className="schedule-manager">
@@ -1284,7 +1494,7 @@ const handleImportClick = () => {
     <ul className="schedule-list">
       {schedules.map((schedule) => {
         const isExpanded = expandedScheduleIds.has(schedule.schedule_id);
-        const courseCount = schedule.courses?.length || 0;
+        const courseCount = schedule.course_count || schedule.courses?.length || 0;
 
         return (
           <li key={schedule.schedule_id} className="schedule-item">
@@ -1303,13 +1513,54 @@ const handleImportClick = () => {
               </button>
 
               {/* Schedule name and course count */}
-              <div 
-                className="schedule-info" 
+              <div
+                className="schedule-info"
                 onClick={() => toggleScheduleExpanded(schedule.schedule_id)}
               >
-                <span className="schedule-name">
-                  {schedule.term || 'Untitled Schedule'}
-                </span>
+                {editingScheduleId === schedule.schedule_id ? (
+                  <input
+                    type="text"
+                    value={editingScheduleName}
+                    onChange={(e) => setEditingScheduleName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.target.blur(); // This will trigger onBlur which saves
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelEditingSchedule();
+                      }
+                    }}
+                    onBlur={() => {
+                      // Only save if we're still in editing mode
+                      if (editingScheduleId === schedule.schedule_id) {
+                        saveScheduleName(schedule.schedule_id);
+                      }
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    autoFocus
+                    style={{
+                      padding: '4px 8px',
+                      fontSize: '14px',
+                      border: '1px solid #5B8DEF',
+                      borderRadius: '4px',
+                      flex: 1,
+                      marginRight: '8px'
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="schedule-name"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      startEditingSchedule(schedule.schedule_id, schedule.term || 'Untitled Schedule');
+                    }}
+                    style={{ cursor: 'text' }}
+                    title="Double-click to rename"
+                  >
+                    {schedule.term || 'Untitled Schedule'}
+                  </span>
+                )}
                 <span className="schedule-count">
                   {courseCount} course{courseCount !== 1 ? 's' : ''}
                 </span>
@@ -1573,6 +1824,23 @@ const handleImportClick = () => {
                 For the week of {new Date(weekRange.start).toLocaleDateString()} - {new Date(weekRange.end).toLocaleDateString()}
               </p>
             )}
+
+            {/* Toggle to show suggestions on calendar */}
+            <div style={{ marginBottom: '16px', paddingBottom: '16px', borderBottom: '1px solid #555' }}>
+              <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', color: '#f0f0f0' }}>
+                <input
+                  type="checkbox"
+                  checked={showSuggestionsOnCalendar}
+                  onChange={(e) => setShowSuggestionsOnCalendar(e.target.checked)}
+                  style={{ marginRight: '8px', width: '16px', height: '16px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '15px' }}>Show suggestions on calendar</span>
+              </label>
+              <p style={{ fontSize: '12px', color: '#999', marginTop: '4px', marginLeft: '24px' }}>
+                Click any suggestion block on the calendar to create an event
+              </p>
+            </div>
+
             <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
               {suggestions.map((suggestion, index) => (
                 <div
