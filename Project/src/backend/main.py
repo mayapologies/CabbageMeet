@@ -482,6 +482,8 @@ def create_app() -> Flask:
             preferred_days = data.get("preferred_days", ["M", "T", "W", "Th", "F", "S", "Su"])
             duration_minutes = data.get("duration_minutes", 60)
             max_suggestions = data.get("max_suggestions", 3)
+            start_time_filter = data.get("start_time")  # Optional, e.g., "09:00"
+            end_time_filter = data.get("end_time")      # Optional, e.g., "17:00"
 
             if not schedule_ids:
                 return jsonify({
@@ -501,14 +503,10 @@ def create_app() -> Flask:
             week_end = week_start + timedelta(days=6)  # Sunday
 
             # Get all common free time for this week
-            # NOTE: Temporarily disable date filtering to see if it's the issue
             free_times = get_free_time_for_schedule_ids(
                 schedule_ids,
                 options={
                     'min_duration': duration_minutes,
-                    # Commenting out date filtering for now
-                    # 'week_start_date': week_start.isoformat(),
-                    # 'week_end_date': week_end.isoformat()
                 }
             )
 
@@ -517,7 +515,9 @@ def create_app() -> Flask:
                 free_times,
                 preferred_days,
                 duration_minutes,
-                max_suggestions
+                max_suggestions,
+                start_time_filter,
+                end_time_filter
             )
 
             return jsonify({

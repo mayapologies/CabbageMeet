@@ -182,6 +182,8 @@ function App() {
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [weekRange, setWeekRange] = useState(null);
   const [showSuggestionsOnCalendar, setShowSuggestionsOnCalendar] = useState(false);
+  const [startTimeFilter, setStartTimeFilter] = useState('');
+  const [endTimeFilter, setEndTimeFilter] = useState('');
 
   // Rename schedule state
   const [editingScheduleId, setEditingScheduleId] = useState(null);
@@ -1393,15 +1395,19 @@ const handleImportClick = async () => {
 
     setLoadingSuggestions(true);
     try {
+      const requestBody = {
+        schedule_ids: selectedScheduleIds,
+        preferred_days: selectedDays,
+        duration_minutes: meetingDuration,
+        max_suggestions: 100,  // Show lots of suggestions
+        start_time: startTimeFilter || null,
+        end_time: endTimeFilter || null
+      };
+
       const response = await fetch('http://localhost:5000/api/meeting-suggestions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          schedule_ids: selectedScheduleIds,
-          preferred_days: selectedDays,
-          duration_minutes: meetingDuration,
-          max_suggestions: 100  // Show lots of suggestions
-        })
+        body: JSON.stringify(requestBody)
       });
 
       const data = await response.json();
@@ -1795,6 +1801,42 @@ const handleImportClick = async () => {
             step="15"
             style={{ padding: '8px', width: '100%', border: '1px solid #ccc', borderRadius: '4px' }}
           />
+        </div>
+
+        {/* Time Range Filters */}
+        <div style={{ marginBottom: '20px' }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#f0f0f0' }}>
+            Time Range (optional):
+          </label>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+            <div style={{ flex: 1 }}>
+              <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#d0d0d0' }}>
+                Earliest Start
+              </label>
+              <input
+                type="time"
+                value={startTimeFilter}
+                onChange={(e) => setStartTimeFilter(e.target.value)}
+                style={{ padding: '8px', width: '100%', border: '1px solid #ccc', borderRadius: '4px' }}
+                placeholder="e.g., 09:00"
+              />
+            </div>
+            <div style={{ flex: 1 }}>
+              <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#d0d0d0' }}>
+                Latest End
+              </label>
+              <input
+                type="time"
+                value={endTimeFilter}
+                onChange={(e) => setEndTimeFilter(e.target.value)}
+                style={{ padding: '8px', width: '100%', border: '1px solid #ccc', borderRadius: '4px' }}
+                placeholder="e.g., 17:00"
+              />
+            </div>
+          </div>
+          <p style={{ fontSize: '12px', color: '#999', marginTop: '4px' }}>
+            Leave blank for no time restrictions
+          </p>
         </div>
 
         {/* Fetch Button */}
