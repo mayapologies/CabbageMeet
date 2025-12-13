@@ -40,7 +40,7 @@ def create_app() -> Flask:
             "details": str(e) if app.config.get("DEBUG") else "Please try again."
         }), 500
 
-    def _process_schedule_import(schedule, user_id):
+    def _process_schedule_import(schedule, user_id, schedule_name=None):
         """Common logic for processing and saving schedules."""
         if not schedule.courses:
             return jsonify({
@@ -48,7 +48,28 @@ def create_app() -> Flask:
                 "error": "Invalid format. Please retry.",
                 "details": "No courses found."
             }), 400
-        
+
+        # Debug logging
+        print(f"DEBUG: schedule_name parameter = '{schedule_name}'")
+        print(f"DEBUG: schedule_name is truthy? {bool(schedule_name and schedule_name.strip())}")
+
+        # Use provided name or generate default: "Schedule 1", "Schedule 2", etc.
+        if schedule_name and schedule_name.strip():
+            schedule.term = schedule_name.strip()
+            print(f"DEBUG: Using provided name: '{schedule.term}'")
+        else:
+            from database import get_db_connection
+            conn = get_db_connection()
+            cursor = conn.cursor()
+
+            # Count existing schedules to determine next number
+            cursor.execute("SELECT COUNT(*) as count FROM schedules")
+            count = cursor.fetchone()['count']
+            schedule.term = f"Schedule {count + 1}"
+            print(f"DEBUG: Generated default name: '{schedule.term}'")
+
+            conn.close()
+
         schedule_dict = schedule.to_dict()
         db_schedule_id = save_schedule_to_db(schedule, user_id)
         
@@ -77,8 +98,9 @@ def create_app() -> Flask:
                 }), 400
             
             schedule = parse_quest_schedule(schedule_text)
-            return _process_schedule_import(schedule, data.get("userId"))
-            
+            schedule_name = data.get("scheduleName")
+            return _process_schedule_import(schedule, data.get("userId"), schedule_name)
+
         except ScheduleParseError as e:
             return jsonify({"success": False, "error": "Invalid format. Please retry.", "details": str(e)}), 400
         except Exception as e:
@@ -101,8 +123,9 @@ def create_app() -> Flask:
                 }), 400
             
             schedule = parse_icalendar(ical_content)
-            return _process_schedule_import(schedule, data.get("userId"))
-            
+            schedule_name = data.get("scheduleName")
+            return _process_schedule_import(schedule, data.get("userId"), schedule_name)
+
         except ScheduleParseError as e:
             return jsonify({"success": False, "error": "Invalid format. Please retry.", "details": str(e)}), 400
         except Exception as e:
@@ -408,6 +431,35 @@ def create_app() -> Flask:
         except Exception as e:
             return _handle_import_error(e, "schedule deletion")
 
+    @app.route("/api/schedules/<int:schedule_id>/rename", methods=["PATCH"])
+    def rename_schedule(schedule_id):
+        """Rename a schedule."""
+        try:
+            data = request.get_json()
+            new_name = data.get('name', '').strip()
+
+            if not new_name:
+                return jsonify({'success': False, 'error': 'Name cannot be empty'}), 400
+
+            from database import get_db_connection
+            conn = get_db_connection()
+            cursor = conn.cursor()
+
+            # Check if schedule exists
+            cursor.execute('SELECT schedule_id FROM schedules WHERE schedule_id = ?', (schedule_id,))
+            if not cursor.fetchone():
+                conn.close()
+                return jsonify({'success': False, 'error': 'Schedule not found'}), 404
+
+            # Update the name
+            cursor.execute('UPDATE schedules SET term = ? WHERE schedule_id = ?', (new_name, schedule_id))
+
+            conn.commit()
+            conn.close()
+            return jsonify({'success': True, 'message': 'Schedule renamed successfully', 'name': new_name}), 200
+        except Exception as e:
+            return _handle_import_error(e, "schedule rename")
+
     @app.route("/api/meeting-suggestions", methods=["POST"])
     def suggest_meeting_times_endpoint():
         """
@@ -430,6 +482,8 @@ def create_app() -> Flask:
             preferred_days = data.get("preferred_days", ["M", "T", "W", "Th", "F", "S", "Su"])
             duration_minutes = data.get("duration_minutes", 60)
             max_suggestions = data.get("max_suggestions", 3)
+            start_time_filter = data.get("start_time")  # Optional, e.g., "09:00"
+            end_time_filter = data.get("end_time")      # Optional, e.g., "17:00"
 
             if not schedule_ids:
                 return jsonify({
@@ -449,14 +503,10 @@ def create_app() -> Flask:
             week_end = week_start + timedelta(days=6)  # Sunday
 
             # Get all common free time for this week
-            # NOTE: Temporarily disable date filtering to see if it's the issue
             free_times = get_free_time_for_schedule_ids(
                 schedule_ids,
                 options={
                     'min_duration': duration_minutes,
-                    # Commenting out date filtering for now
-                    # 'week_start_date': week_start.isoformat(),
-                    # 'week_end_date': week_end.isoformat()
                 }
             )
 
@@ -465,7 +515,9 @@ def create_app() -> Flask:
                 free_times,
                 preferred_days,
                 duration_minutes,
-                max_suggestions
+                max_suggestions,
+                start_time_filter,
+                end_time_filter
             )
 
             return jsonify({

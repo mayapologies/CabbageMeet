@@ -46,16 +46,19 @@ def time_to_minutes(time_str: str) -> int:
 def minutes_to_time(minutes: int) -> str:
     """
     Convert minutes since midnight back to 'HH:MMAM/PM' format.
-    
+
     Parameters:
-        minutes: Minutes since midnight
-        
+        minutes: Minutes since midnight (0-1439)
+
     Returns:
         Time string like '10:30AM'
     """
+    # Clamp to valid range (0-1439)
+    minutes = max(0, min(minutes, 1439))
+
     hour = minutes // 60
     minute = minutes % 60
-    
+
     am_pm = "AM"
     if hour >= 12:
         am_pm = "PM"
@@ -63,7 +66,7 @@ def minutes_to_time(minutes: int) -> str:
             hour -= 12
     elif hour == 0:
         hour = 12
-    
+
     return f"{hour}:{minute:02d}{am_pm}"
 
 
@@ -347,7 +350,9 @@ def get_free_time_for_schedule_ids(schedule_ids: List[int],
 def suggest_meeting_times(free_time_blocks: List[Dict[str, Any]],
                          preferred_days: List[str],
                          duration_needed: int,
-                         max_suggestions: int = 3) -> List[Dict[str, Any]]:
+                         max_suggestions: int = 3,
+                         start_time_filter: str = None,
+                         end_time_filter: str = None) -> List[Dict[str, Any]]:
     """
     Filter free time blocks and suggest specific meeting time slots.
 
@@ -356,11 +361,33 @@ def suggest_meeting_times(free_time_blocks: List[Dict[str, Any]],
         preferred_days: List of preferred days like ['M', 'W', 'F']
         duration_needed: Meeting duration in minutes (e.g., 60)
         max_suggestions: Maximum number of suggestions to return (default: 3)
+        start_time_filter: Optional earliest start time in 24-hour format (e.g., "09:00")
+        end_time_filter: Optional latest end time in 24-hour format (e.g., "17:00")
 
     Returns:
         List of suggested meeting time slots (up to max_suggestions)
     """
     suggestions = []
+
+    # Convert time filters to minutes if provided
+    start_time_minutes = None
+    end_time_minutes = None
+
+    if start_time_filter:
+        try:
+            # Parse HH:MM format
+            hours, minutes = map(int, start_time_filter.split(':'))
+            start_time_minutes = hours * 60 + minutes
+        except Exception:
+            pass  # Ignore invalid format
+
+    if end_time_filter:
+        try:
+            # Parse HH:MM format
+            hours, minutes = map(int, end_time_filter.split(':'))
+            end_time_minutes = hours * 60 + minutes
+        except Exception:
+            pass  # Ignore invalid format
 
     # Process each free time block
     for block in free_time_blocks:
@@ -375,6 +402,21 @@ def suggest_meeting_times(free_time_blocks: List[Dict[str, Any]],
         # Break the free block into specific meeting slots
         start_minutes = time_to_minutes(block['start_time'])
         end_minutes = time_to_minutes(block['end_time'])
+
+        # Apply time filters to the free block bounds
+        if start_time_minutes is not None:
+            start_minutes = max(start_minutes, start_time_minutes)
+
+        if end_time_minutes is not None:
+            end_minutes = min(end_minutes, end_time_minutes)
+
+        # Ensure times are within a single day (0-1439 minutes)
+        start_minutes = max(0, min(start_minutes, 1439))
+        end_minutes = max(0, min(end_minutes, 1439))
+
+        # Check if there's still enough time after applying filters
+        if end_minutes - start_minutes < duration_needed:
+            continue
 
         # Generate meeting slots within this free block
         current_start = start_minutes
